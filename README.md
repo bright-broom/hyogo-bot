@@ -54,6 +54,8 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 2. `INGEST_TOKEN=... npm run upload-index` で、変わったページだけを本番の `/api/admin/ingest` に送る。D1 の無料枠（1 日 10 万行の書き込み）を超えないよう、1 回に書く量を区切る（`--max-rows`、既定 8 万行。続きは翌日）
 3. `/api/admin/ingest` は Worker のシークレット `INGEST_TOKEN`（32 文字以上）がないと使えない
 
+初回の取り込みのあとは、Cloudflare の定期実行（`crons/refresh.ts`、5 分ごと）が、確認の古いページから 20 件ずつ取り直します（`lib/rag/refresh.ts`）。変わっていないページは 304 で済ませ、変わったページだけ索引を入れ替え、消えたページは索引から消し、ページ内で見つけた新しいリンクは次回以降に取りに行きます。無料プランの CPU 上限（1 回 10ms）に収まるよう、1 回に HTML を解析するのは 2 件までです。県サイト全体を約 3 日で 1 周します。
+
 D1 のデータベース `hyogo-bot` はダッシュボードで作成済み（`void.config.ts`）。Vectorize のインデックス `hyogo-bot-pages`（1024 次元・cosine）はダッシュボードから作れないため、Workers Builds のビルド時に `scripts/ensure-vectorize.mjs` が作る（作成済み）。
 
 ## ローカルで動かす

@@ -42,6 +42,9 @@ export type IndexPage = {
   chunks: string[];
   /** Vectorize にも入れるか（無料枠の容量に収めるため、主要なページだけ true にする） */
   vector: boolean;
+  /** 次回の条件付き取得に使う（定期更新の状態 crawl_state に入れる） */
+  etag?: string | null;
+  lastModified?: string | null;
 };
 
 async function sha256Hex(s: string): Promise<string> {
@@ -99,6 +102,14 @@ export async function pageStatements(db: D1Like, page: IndexPage, now: string): 
         now,
       ),
   ];
+  st.push(
+    db
+      .prepare(
+        `INSERT INTO crawl_state (url, source_id, etag, last_modified, content_hash, checked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(url) DO UPDATE SET etag = ?3, last_modified = ?4, content_hash = ?5, checked_at = ?6`,
+      )
+      .bind(page.url, page.sourceId, page.etag ?? null, page.lastModified ?? null, page.contentHash, Date.parse(now) || Date.now()),
+  );
   for (const [ord, text] of page.chunks.entries()) {
     const id = await chunkId(page.url, ord);
     st.push(db.prepare("INSERT INTO chunks (id, url, ord, text) VALUES (?1, ?2, ?3, ?4)").bind(id, page.url, ord, text));
@@ -108,12 +119,23 @@ export async function pageStatements(db: D1Like, page: IndexPage, now: string): 
   return st;
 }
 
+/** ページを索引から消す SQL（D1 の batch に入れる） */
+export function deleteStatements(db: D1Like, url: string): D1Statement[] {
+  return [
+    db.prepare("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE url = ?1)").bind(url),
+    db.prepare("DELETE FROM chunks WHERE url = ?1").bind(url),
+    db.prepare("DELETE FROM pages WHERE url = ?1").bind(url),
+    db.prepare("DELETE FROM crawl_state WHERE url = ?1").bind(url),
+  ];
+}
+
 /** ページをまとめて取り込む（D1 は 1 回の batch、埋め込みと Vectorize も 1 回ずつ） */
 export async function ingestPages(
   deps: { db: D1Like; vectorize?: VectorizeLike; ai?: EmbedderLike },
   pages: IndexPage[],
   now = new Date().toISOString(),
 ): Promise<{ pages: number; chunks: number; vectors: number }> {
+  if (pages.length === 0) return { pages: 0, chunks: 0, vectors: 0 };
   const statements = (await Promise.all(pages.map((p) => pageStatements(deps.db, p, now)))).flat();
   await deps.db.batch(statements);
 

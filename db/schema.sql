@@ -28,3 +28,14 @@ CREATE INDEX IF NOT EXISTS chunks_url ON chunks(url, ord);
 
 -- 全文検索。本文を bigram（2 文字ずつ）にして索引する（lib/rag/text.ts）。中身は chunks にあるので索引だけ持つ
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(body, content='', contentless_delete=1, tokenize='unicode61');
+
+-- 定期更新（crons/refresh.ts）の状態。索引に入れないページ（一覧の空ページなど）も含めて URL ごとに持つ
+CREATE TABLE IF NOT EXISTS crawl_state (
+  url TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL,
+  etag TEXT,
+  last_modified TEXT,
+  content_hash TEXT,
+  checked_at INTEGER NOT NULL DEFAULT 0   -- 最後に確認した時刻（UNIX ミリ秒）。0 = 未確認（新しく見つけた URL）
+);
+CREATE INDEX IF NOT EXISTS crawl_state_checked ON crawl_state(checked_at);

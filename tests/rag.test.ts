@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { systemPrompt } from "@/lib/chat/prompts";
 import { formatSources, searchSources } from "@/lib/rag/search";
 import { type D1Like, type D1Statement, type IndexPage, type VectorizeLike, chunkId, ingestPages } from "@/lib/rag/store";
+import { refreshBatch } from "@/lib/rag/refresh";
+import { parseRegistry } from "@/crawler/registry";
 import { chunkText, ftsQuery, keywords, toBigramText } from "@/lib/rag/text";
 
 // node:sqlite で D1 の最小限の API を真似る（スキーマは db/schema.sql をそのまま使う）
@@ -139,5 +141,54 @@ describe("prompt", () => {
     expect(systemPrompt("chat", false, { ...base, sources: "[資料1] テスト" })).toContain("[資料1] テスト");
     expect(systemPrompt("chat", false, { ...base, sources: null })).toContain("見つからなかった");
     expect(systemPrompt("chat", false, base)).not.toContain("兵庫県の資料");
+  });
+});
+
+describe("refresh", () => {
+  const [source] = parseRegistry(JSON.parse(readFileSync("sources/registry.json", "utf8")));
+  const html = (title: string, body: string, links = "") => `<html><head><meta name="page_id" content="1"></head><body>
+<div id="tmp_pankuzu"><p><a href="/index.html">ホーム</a> &gt; ${title}</p></div><p id="tmp_update">更新日：2026年12月1日</p>
+<div id="tmp_contents"><div id="title"><h1>${title}</h1></div><p>${body}</p>${links}</div></body></html>`;
+  const rows = async (db: D1Like, sql: string) => (await db.prepare(sql).all<Record<string, unknown>>()).results;
+
+  it("304 は確認時刻だけ更新、変わったページは入れ替え、消えたページは削除し、新しいリンクを未確認で登録する", async () => {
+    const db = fakeD1();
+    const base = "https://web.pref.hyogo.lg.jp";
+    await ingestPages({ db }, [
+      page(`${base}/same.html`, "同じ", "変わらない本文です。十分な長さの本文をここに書いておきます。", { etag: '"1"' }),
+      page(`${base}/changed.html`, "古い題", "古い本文です。十分な長さの本文をここに書いておきます。"),
+      page(`${base}/gone.html`, "消える", "消える本文です。十分な長さの本文をここに書いておきます。"),
+    ], "2026-12-01T00:00:00.000Z");
+    const calls: string[] = [];
+    const stats = await refreshBatch(
+      {
+        db,
+        get: async (url) => {
+          calls.push(url);
+          if (url.endsWith("same.html")) return { status: "not-modified" };
+          if (url.endsWith("gone.html")) return { status: "skipped", reason: "HTTP 404" };
+          return { status: "ok", etag: '"2"', lastModified: null, html: html("新しい題", "新しい本文です。お知らせを更新しました。十分な長さの本文をここに書いておきます。", '<a href="/new/page.html">新しいページ</a>') };
+        },
+      },
+      source,
+      { now: Date.parse("2026-12-08T00:00:00Z") },
+    );
+    expect(calls).toHaveLength(3);
+    expect(stats).toMatchObject({ checked: 3, unchanged: 1, updated: 1, removed: 1, errors: 0 });
+    expect((await searchSources({ db }, "更新"))[0].title).toBe("新しい題");
+    expect(await rows(db, `SELECT url FROM pages WHERE url = '${base}/gone.html'`)).toEqual([]);
+    expect(await rows(db, `SELECT checked_at FROM crawl_state WHERE url = '${base}/new/page.html'`)).toEqual([{ checked_at: 0 }]);
+    expect(await rows(db, `SELECT etag FROM crawl_state WHERE url = '${base}/changed.html'`)).toEqual([{ etag: '"2"' }]);
+  });
+
+  it("解析の上限に達したら残りは次回に回す", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, ["a", "b", "c"].map((n) => page(`https://web.pref.hyogo.lg.jp/${n}.html`, n, `本文${n}`)));
+    const stats = await refreshBatch(
+      { db, get: async () => ({ status: "ok", etag: null, lastModified: null, html: html("t", "十分な長さの本文をここに書いておきます。更新があった本文です。") }) },
+      source,
+      { maxParse: 2 },
+    );
+    expect(stats.checked).toBe(2);
   });
 });
