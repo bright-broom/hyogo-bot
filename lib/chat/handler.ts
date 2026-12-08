@@ -14,6 +14,8 @@ import { PROMPT_VERSION, systemPrompt, todayJst } from "@/lib/chat/prompts";
 import { parseChatRequest } from "@/lib/chat/request";
 import { toTextStream } from "@/lib/chat/sse";
 import type { ModelMessage } from "@/lib/chat/types";
+import { type Source, formatSources, searchSources } from "@/lib/rag/search";
+import type { D1Like, EmbedderLike, VectorizeLike } from "@/lib/rag/store";
 
 /** 入口から渡す Cloudflare 側の情報 */
 export type ChatDeps = {
@@ -21,6 +23,9 @@ export type ChatDeps = {
   env: Record<string, unknown>;
   /** Workers AI のバインディング（なければ OpenRouter の設定が必要） */
   ai?: WorkersAiBinding;
+  /** 兵庫県の公式サイトの検索インデックス（D1 の全文検索・Vectorize の意味検索）。なければ検索しない */
+  db?: D1Like;
+  vectorize?: VectorizeLike;
   /** レスポンスを返したあとも処理（キャッシュ保存など）を続けさせる */
   waitUntil: (promise: Promise<unknown>) => void;
 };
@@ -113,6 +118,21 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
     }
   }
 
+  // 兵庫県の公式サイトから関係する資料を探す（直近の質問 2 件を使い、話の流れを拾う）
+  let sources: string | null | undefined;
+  let found: Source[] = [];
+  if (deps.db) {
+    const question = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join("\n");
+    try {
+      found = await searchSources({ db: deps.db, vectorize: deps.vectorize, ai: deps.ai as EmbedderLike | undefined }, question);
+      sources = found.length ? formatSources(found) : null;
+    } catch (err) {
+      // 検索が失敗しても回答は続ける（資料なしの扱い）
+      log.error("chat.search_error", { error: errorSummary(err) });
+      sources = null;
+    }
+  }
+
   const modelMessages: ModelMessage[] = [
     {
       role: "system",
@@ -120,6 +140,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         webSearch: provider.webSearch,
         allowedDomains: config.allowedDomains,
         today: todayJst(),
+        sources,
       }),
     },
     ...messages,
@@ -158,6 +179,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         failed,
         chars: text.length,
         historyMessages: messages.length,
+        sources: found.length,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
       });

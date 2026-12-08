@@ -1,0 +1,143 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { systemPrompt } from "@/lib/chat/prompts";
+import { formatSources, searchSources } from "@/lib/rag/search";
+import { type D1Like, type D1Statement, type IndexPage, type VectorizeLike, chunkId, ingestPages } from "@/lib/rag/store";
+import { chunkText, ftsQuery, keywords, toBigramText } from "@/lib/rag/text";
+
+// node:sqlite で D1 の最小限の API を真似る（スキーマは db/schema.sql をそのまま使う）
+function fakeD1(): D1Like {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync("db/schema.sql", "utf8"));
+  const stmt = (sql: string, values: unknown[] = []): D1Statement => ({
+    bind: (...v: unknown[]) => stmt(sql, v),
+    all: async <T,>() => ({ results: db.prepare(sql).all(...(values as never[])) as T[] }),
+    run: async () => db.prepare(sql).run(...(values as never[])),
+  });
+  return {
+    prepare: (sql) => stmt(sql),
+    batch: async (list) => {
+      db.exec("BEGIN");
+      try {
+        for (const s of list) await s.run();
+        db.exec("COMMIT");
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  };
+}
+
+// 文字の出現数だけの単純な「埋め込み」と、内積で並べる Vectorize の代わり
+const fakeAi = { run: async (_m: string, input: Record<string, unknown>) => ({ data: (input.text as string[]).map(vec) }) };
+function vec(t: string) {
+  const v = new Array(8).fill(0);
+  for (const ch of t) v[ch.charCodeAt(0) % 8] += 1;
+  const n = Math.hypot(...v) || 1;
+  return v.map((x) => x / n);
+}
+function fakeVectorize(): VectorizeLike & { ids: Set<string> } {
+  const store = new Map<string, { values: number[]; metadata?: Record<string, unknown> }>();
+  return {
+    ids: new Set(),
+    async upsert(vs) {
+      for (const v of vs) store.set(v.id, v);
+    },
+    async deleteByIds(ids) {
+      for (const id of ids) store.delete(id);
+    },
+    async query(q, { topK }) {
+      return {
+        matches: [...store.entries()]
+          .map(([id, v]) => ({ id, metadata: v.metadata, score: v.values.reduce((s, x, i) => s + x * q[i], 0) }))
+          .sort((a, b) => b.score - a.score)
+          .slice(0, topK),
+      };
+    },
+  };
+}
+
+const page = (url: string, title: string, text: string, extra: Partial<IndexPage> = {}): IndexPage => ({
+  url,
+  sourceId: "hyogo-pref",
+  lgCode: "280003",
+  jurisdiction: "pref",
+  title,
+  breadcrumb: ["くらし・環境", title],
+  updatedAt: "2026-04-01",
+  contact: { department: "テスト部 テスト課", tel: "078-000-0000", fax: null, email: null },
+  kind: "article",
+  contentHash: "h",
+  chunks: chunkText(text),
+  vector: true,
+  ...extra,
+});
+
+describe("text", () => {
+  it("bigram にする（記号で区切り、英数は小文字・半角に）", () => {
+    expect(toBigramText("児童手当（ＡＢ）")).toBe("児童 童手 手当 ab");
+    expect(toBigramText("申")).toBe("申");
+  });
+
+  it("質問から検索語を取り出し、FTS の式にする", () => {
+    expect(keywords("パスポートの申請はどこでできますか？")).toEqual(["パスポート", "申請"]);
+    expect(ftsQuery("パスポートの申請")).toBe('"パス スポ ポー ート" OR "申請"');
+    expect(ftsQuery("こんにちは")).toBeNull();
+    // 利用者が入れた引用符や演算子は語として扱われ、式を壊さない
+    expect(ftsQuery('"申請" OR x')).toBe('"申請" OR "or"');
+  });
+
+  it("本文を段落ごとにまとめて区切る", () => {
+    const chunks = chunkText(["あ".repeat(300), "い".repeat(300), "う".repeat(1200)].join("\n"), 500);
+    expect(chunks.map((c) => [...c].length)).toEqual([300, 300, 500, 500, 200]);
+  });
+});
+
+describe("store + search", () => {
+  it("全文検索で語が一致するページを見つけ、資料の形にする", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [
+      page("https://x/passport", "パスポートの申請", "旅券事務所で申請します。必要書類は一般旅券発給申請書です。"),
+      page("https://x/kids", "児童手当", "児童手当はお住まいの市町で申請します。"),
+    ]);
+    const found = await searchSources({ db }, "パスポートを申請したい");
+    expect(found[0].url).toBe("https://x/passport");
+    expect(found[0].contact?.tel).toBe("078-000-0000");
+    const text = formatSources(found);
+    expect(text).toContain("[資料1] パスポートの申請（くらし・環境 > パスポートの申請、更新日 2026-04-01）");
+    expect(text).toContain("問い合わせ: テスト部 テスト課 電話 078-000-0000");
+    expect(text).not.toMatch(/\n\n/);
+  });
+
+  it("入れ直すと古い断片と索引が消える", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [page("https://x/a", "古い題", "旧制度の説明です。")]);
+    await ingestPages({ db }, [page("https://x/a", "新しい題", "新制度の説明です。")]);
+    expect(await searchSources({ db }, "旧制度")).toEqual([]);
+    expect((await searchSources({ db }, "新制度"))[0].title).toBe("新しい題");
+    const { results } = await db.prepare("SELECT count(*) AS n FROM chunks").all<{ n: number }>();
+    expect(results[0].n).toBe(1);
+    expect(await chunkId("https://x/a", 0)).toBe(await chunkId("https://x/a", 0));
+  });
+
+  it("意味検索の結果も混ぜ、vector: false のページは Vectorize から消す", async () => {
+    const db = fakeD1();
+    const vectorize = fakeVectorize();
+    await ingestPages({ db, vectorize, ai: fakeAi }, [page("https://x/v", "ああああ", "ああああああ")]);
+    const found = await searchSources({ db, vectorize, ai: fakeAi }, "ああああ", { minVectorScore: 0 });
+    expect(found.map((s) => s.url)).toEqual(["https://x/v"]);
+    await ingestPages({ db, vectorize, ai: fakeAi }, [page("https://x/v", "ああああ", "ああああああ", { vector: false })]);
+    expect((await vectorize.query(vec("ああ"), { topK: 5 })).matches).toEqual([]);
+  });
+});
+
+describe("prompt", () => {
+  const base = { webSearch: false, allowedDomains: ["go.jp"], today: "2026年12月8日(火)" };
+  it("資料があれば根拠にさせ、なければ推測させない。資料なし（インデックスなし）では何も足さない", () => {
+    expect(systemPrompt("chat", false, { ...base, sources: "[資料1] テスト" })).toContain("[資料1] テスト");
+    expect(systemPrompt("chat", false, { ...base, sources: null })).toContain("見つからなかった");
+    expect(systemPrompt("chat", false, base)).not.toContain("兵庫県の資料");
+  });
+});

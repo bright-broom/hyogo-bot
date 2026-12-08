@@ -3,12 +3,19 @@
 import { defineHandler } from "void";
 import { handleChat } from "../../lib/chat/handler";
 import type { WorkersAiBinding } from "../../lib/chat/llm/workers-ai";
+import type { D1Like, VectorizeLike } from "../../lib/rag/store";
 
 export const POST = defineHandler((c) => {
-  const env = c.env as unknown as Record<string, unknown> & { AI?: WorkersAiBinding };
+  const env = c.env as unknown as Record<string, unknown> & {
+    AI?: WorkersAiBinding;
+    DB?: D1Like;
+    VECTORIZE?: VectorizeLike;
+  };
   return handleChat(c.req.raw, {
     env,
     ai: env.AI,
+    db: env.DB,
+    vectorize: env.VECTORIZE,
     waitUntil: (promise) => {
       try {
         c.executionCtx.waitUntil(promise);

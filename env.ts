@@ -22,6 +22,8 @@ export default defineEnv({
   // 1 回の返答の最大出力トークン
   MAX_OUTPUT_TOKENS_CHAT: string().optional(),
   MAX_OUTPUT_TOKENS_SUPPORT: string().optional(),
+  // 検索インデックスへの取り込み API（/api/admin/ingest）の合言葉。32 文字以上。未設定ならこの API は使えない
+  INGEST_TOKEN: string().optional(),
   // 検索・出典に使ってよいドメイン（カンマ区切り。既定: go.jp,lg.jp）
   SEARCH_ALLOWED_DOMAINS: string().optional(),
 });
