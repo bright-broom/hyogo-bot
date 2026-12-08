@@ -6,7 +6,7 @@
 
 全国向けの [BrightBroom Bot（bright-broom/chat-bot）](https://github.com/bright-broom/chat-bot) を履歴ごと引き継いで作った兵庫県版です。元をたどると [チームみらい](https://github.com/team-mirai) の [mirai-gbot](https://github.com/team-mirai/mirai-gbot) をフォークして改変したもので、ライセンスは同じ AGPL-3.0-or-later です。
 
-Next.js (App Router) + TypeScript のチャットボットで、回答は [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) の LLM（既定は Google Gemma 4）で生成します。API キーは不要で、Workers AI の無料枠（1 日 10,000 Neurons）の範囲なら無料で動きます。[Cloudflare Workers](https://developers.cloudflare.com/workers/) 上で [OpenNext](https://opennext.js.org/cloudflare) を使って動かしています。
+[Void](https://github.com/voidzero-dev/void)（Vite ベース）+ React + TypeScript のチャットボットで、回答は [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) の LLM（既定は Google Gemma 4）で生成します。API キーは不要で、Workers AI の無料枠（1 日 10,000 Neurons）の範囲なら無料で動きます。[Cloudflare Workers](https://developers.cloudflare.com/workers/) 上で動かしています。画面の切り替えスイッチなどには [React Aria](https://react-aria.adobe.com/) を使い、キーボード操作や読み上げへの対応をそろえています。
 
 ## 兵庫県版のロードマップ
 
@@ -44,22 +44,22 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 
 ```bash
 npm install
-npx wrangler login   # Workers AI はローカルからも Cloudflare 上で実行されるため、ログインが必要
+npx void account login   # Workers AI は手元からも Cloudflare 上で実行されるため、ログインが必要
 npm run dev
 ```
 
-http://localhost:3000 を開きます。
+http://localhost:5173 を開きます。設定値を変えたいときは、ルートに `.env` を作って書きます（使える名前は `env.ts` を参照。空でも動きます）。
 
-Cloudflare の実行環境（workerd）で確認したいときは:
+本番と同じ形（ビルド後の Worker）で確認したいときは:
 
 ```bash
-cp .dev.vars.example .dev.vars   # 必要な設定だけ記入（空でも動く）
-npm run preview                  # http://localhost:8787
+npm run build
+npx wrangler dev --config dist/ssr/wrangler.json   # http://localhost:8787
 ```
 
 ## Cloudflare にデプロイ
 
-設定は `wrangler.jsonc`（Worker 名 `hyogo-bot`）と `open-next.config.ts` にあります。
+設定は `void.config.ts`（Worker 名 `hyogo-bot`・Workers AI）にあります。`npm run build` で `dist/client`（画面）と `dist/ssr`（Worker と `wrangler.json`）ができ、それを Wrangler でデプロイします。
 
 ### GitHub 連携（Workers Builds、推奨）
 
@@ -67,11 +67,11 @@ GitHub Actions の実行枠を使わずに、Cloudflare 側でビルド・デプ
 
 1. Cloudflare ダッシュボードの **Workers & Pages → Create → Import a repository** でこのリポジトリを選ぶ
 2. ビルド設定
-   - Build command: `npx opennextjs-cloudflare build`
-   - Deploy command: `npx opennextjs-cloudflare deploy`
+   - Build command: `npm run build`
+   - Deploy command: `npx wrangler deploy --config dist/ssr/wrangler.json`
+   - Non-production branch deploy command: `npx wrangler versions upload --config dist/ssr/wrangler.json`
 3. 任意の設定値があれば、Worker の **Settings → Variables and Secrets** に追加（Workers AI を使うだけなら不要）
-4. デプロイすると `https://hyogo-bot.<アカウント>.workers.dev` で公開される
-5. 独自ドメインは Worker の **Settings → Domains & Routes → Add → Custom domain** で `hyogo-bot.brightbroom.dpdns.org` を追加する（1 階層のサブドメインなので、無料の Universal SSL の対象になる）
+4. 独自ドメインは Worker の **Settings → Domains & Routes → Add → Custom domain** で `hyogo-bot.brightbroom.dpdns.org` を追加する（1 階層のサブドメインなので、無料の Universal SSL の対象になる）
 
 以降は `main` への push で本番が自動デプロイされます。
 
@@ -82,16 +82,18 @@ npx wrangler login
 npm run deploy
 ```
 
+`npx void deploy --platform cloudflare` でもデプロイできますが、このリポジトリでは Workers Builds と同じ Wrangler の経路にそろえています。
+
 ## 構成
 
-- `app/page.tsx` — チャット画面（クライアントコンポーネント）。回答の途中で止める「停止」、回答の「コピー」、エラー時の「もう一度送る」、支援制度モードの「この内容で制度を案内して」、過去の回答を読んでいるときの「最新の回答へ」があります。入力欄は複数行で、パソコンでは Enter で送信・Shift+Enter で改行（日本語入力の確定では送信しない）。画面上部で文字サイズ（標準・大・特大）と「やさしい日本語」モードを切り替えられます（設定はブラウザに保存）
-- `app/useSpeechRecognition.ts` — ブラウザの Web Speech API による日本語の音声入力。対応ブラウザ（Chrome・Edge・Safari など）でのみ入力欄にマイクボタンが表示されます
-- `app/api/chat/route.ts` — チャット API の入口。検証 → レート制限 → プロンプト組み立て → LLM 呼び出し → ストリーミング返却の流れだけを書き、処理の中身は `lib/chat/` に分けています（下の「コードの構成」参照）
-- LLM: 既定は Cloudflare Workers AI の `@cf/google/gemma-4-26b-a4b-it`（`wrangler.jsonc` の `ai` バインディング）。環境変数 `WORKERS_AI_MODEL` で別のモデル（例: `@cf/zai-org/glm-4.7-flash`）に変えられます
+- `src/App.tsx` — チャット画面。回答の途中で止める「停止」、回答の「コピー」、エラー時の「もう一度送る」、支援制度モードの「この内容で制度を案内して」、過去の回答を読んでいるときの「最新の回答へ」があります。入力欄は複数行で、パソコンでは Enter で送信・Shift+Enter で改行（日本語入力の確定では送信しない）。画面上部で文字サイズ（標準・大・特大）と「やさしい日本語」モードを切り替えられます（設定はブラウザに保存）。切り替えのスイッチとボタンは React Aria の `Switch` / `ToggleButtonGroup`
+- `src/useSpeechRecognition.ts` — ブラウザの Web Speech API による日本語の音声入力。対応ブラウザ（Chrome・Edge・Safari など）でのみ入力欄にマイクボタンが表示されます
+- `routes/api/chat.ts` — チャット API の入口（Void のサーバールート）。Cloudflare のバインディングを `lib/chat/handler.ts` に渡すだけです。`handler.ts` は検証 → レート制限 → プロンプト組み立て → LLM 呼び出し → ストリーミング返却の流れだけを書き、処理の中身は `lib/chat/` に分けています（下の「コードの構成」参照）
+- LLM: 既定は Cloudflare Workers AI の `@cf/google/gemma-4-26b-a4b-it`（`void.config.ts` の `ai` バインディング）。環境変数 `WORKERS_AI_MODEL` で別のモデル（例: `@cf/zai-org/glm-4.7-flash`）に変えられます
   - 費用: Workers AI は 1 日 10,000 Neurons まで無料（毎日 0 時 UTC にリセット）。1 往復あたり数十 Neurons 程度なので、1 日数百回の会話までは無料枠に収まる見込みです。**Workers の無料プランなら、無料枠を超えた分はエラーになるだけで課金されません**（有料プランでは超過分が $0.011 / 1,000 Neurons で課金）
   - Workers AI では Web 検索をしないため、出典リンクは付きません。金額や期限は公式サイト・窓口で確認するよう案内します
   - `OPENROUTER_API_KEY` を設定すると OpenRouter に切り替わり、政府・自治体サイトに限定した Web 検索と出典表示が使えます（モデルは `OPENROUTER_MODEL`、既定 `openai/gpt-6-luna`）
-- 振り仮名: 画面右上のスイッチで、漢字に振り仮名（HTML の `<ruby>` 要素）を付けて表示できます。読みは形態素解析ライブラリ [kuromoji](https://github.com/takuyaa/kuromoji.js) を使って**ブラウザ上で**求めます（`app/Furigana.tsx` / `lib/furigana-core.ts`、外部 API は使いません）。辞書（約 17MB）は Worker に同梱できないため、ビルド時に `public/kuromoji-dict/` へコピーして静的ファイルとして配り、振り仮名を初めてオンにしたときだけ読み込みます
+- 振り仮名: 画面右上のスイッチで、漢字に振り仮名（HTML の `<ruby>` 要素）を付けて表示できます。読みは形態素解析ライブラリ [kuromoji](https://github.com/takuyaa/kuromoji.js) を使って**ブラウザ上で**求めます（`src/Furigana.tsx` / `lib/furigana-core.ts`、外部 API は使いません）。辞書（約 17MB）は Worker に同梱できないため、ビルド時に `public/kuromoji-dict/` へコピーして静的ファイルとして配り、振り仮名を初めてオンにしたときだけ読み込みます
 - 支援制度を探す（AI インタビュー）: 最初の画面の「使える支援制度を探す」ボタンで開始。ボットが困りごと・世帯構成・市区町村・収入の目安などを一問ずつ聞き取り、利用できそうな給付・手当・減免・貸付・相談窓口を、申請先・期限・出典つきで一覧表示します。氏名や詳しい住所などの個人情報は聞きません。API には `mode: "support"` を付けて送り、専用のシステムプロンプトに切り替えます
 - 回答しない話題: `lib/chat/blocked.ts` に名前（表記ゆれは正規化して比較）を登録すると、その人物についての質問には LLM を呼ばずに定型の断り文を返します。間接的に指す質問用の指示文も `BLOCKED_TOPIC_RULE` に書けます。既定では何も登録していません
 - Web 検索（OpenRouter 利用時のみ）: OpenRouter の web プラグインで最新情報を検索した上で回答します。検索対象は政府・自治体の公式ドメイン（`go.jp` / `lg.jp` とそのサブドメイン）だけに限定しており、それ以外のサイトは検索・出典表示の対象になりません。対象ドメインは `SEARCH_ALLOWED_DOMAINS`（カンマ区切り）で変更できます。参照したページは回答末尾に出典として表示されます。`OPENROUTER_WEB_SEARCH=false` で無効化できます（検索 1 回あたり追加コストがかかります）
@@ -105,7 +107,7 @@ flowchart LR
   subgraph edge["Cloudflare（エッジ）"]
     direction TB
     assets["静的ファイル<br/>画面・振り仮名辞書"]
-    worker["Worker: Next.js<br/>（OpenNext）<br/>POST /api/chat"]
+    worker["Worker: Void<br/>POST /api/chat"]
     cache[("回答キャッシュ<br/>Cache API")]
     ai["Workers AI<br/>Gemma 4（既定）"]
   end
@@ -184,12 +186,19 @@ flowchart TD
 ## コードの構成
 
 ```
-app/
-  api/chat/route.ts      POST /api/chat（各モジュールをつなぐだけの薄い層）
-  page.tsx               チャット画面
+index.html               画面の入口（public/init.js で文字サイズを先に反映）
+src/
+  main.tsx               React の起動・フォント・デザイントークンの読み込み
+  App.tsx                チャット画面
   Furigana.tsx / Markdown.tsx / useSpeechRecognition.ts
+  chat/
+    Composer.tsx         入力欄（複数行・Enter 送信・IME 対応・停止ボタン）
+    MessageActions.tsx   回答の操作（コピー・もう一度送る）と回答待ちの表示
+routes/
+  api/chat.ts            POST /api/chat（Void のサーバールート。lib/chat/handler.ts を呼ぶだけ）
 lib/
   chat/
+    handler.ts           /api/chat の本体（フレームワークに依存しない）
     config.ts            環境変数の読み取り（リクエストごとに読む）
     request.ts           リクエスト本文の検証
     guard.ts             入力の上限・クロスサイト拒否・レート制限（RateLimiter）
@@ -204,10 +213,10 @@ lib/
       openrouter.ts      OpenRouter（OPENROUTER_API_KEY があるとき。Web 検索つき）
   client/chat-stream.ts  ブラウザ側のストリーミング受信（中断対応）
   client/useStickToBottom.ts  チャットのスクロール制御
-app/chat/
-  Composer.tsx           入力欄（複数行・Enter 送信・IME 対応・停止ボタン）
-  MessageActions.tsx     回答の操作（コピー・もう一度送る）と回答待ちの表示
   furigana-core.ts       振り仮名の付与ロジック
+crawler/ / sources/      県のサイトのクローラー（P1）
+config/_headers          静的ファイルのセキュリティヘッダー（ビルド後に dist/client へコピー）
+vite.config.ts / void.config.ts / env.ts   Vite・Void・環境変数の設定
 tests/                   Vitest のユニットテスト
 ```
 
@@ -223,7 +232,7 @@ flowchart LR
   push["main に push"] --> build["Cloudflare Workers Builds"]
   build --> check{"npm run check<br/>型チェック + テスト"}
   check -- "失敗" --> stopx["ビルド中止<br/>本番は前の版のまま"]
-  check -- "成功" --> next["next build → OpenNext"]
+  check -- "成功" --> next["vite build（Void）"]
   next --> deploy["本番にデプロイ<br/>hyogo-bot.brightbroom.dpdns.org"]
 ```
 
@@ -238,7 +247,7 @@ flowchart LR
 - 他サイトからのブラウザ経由の呼び出し（`Sec-Fetch-Site: cross-site` / Origin 不一致）を拒否
 - LLM（Workers AI / OpenRouter）のエラー詳細はクライアントに返さずサーバーログのみに出す
 - Workers AI は入力をモデルの学習に使わない。OpenRouter 利用時は `provider.data_collection: "deny"` を指定し、入力を学習・保存するプロバイダーを使わない
-- CSP・`X-Frame-Options`・HSTS などのセキュリティヘッダー（`next.config.ts`）
+- CSP・`X-Frame-Options`・HSTS などのセキュリティヘッダー（`config/_headers`）。インラインスクリプトを使わないので、CSP の `script-src` は `'self'` だけ
 - Markdown 表示は innerHTML を使わず、リンクは http(s)/mailto のみ許可
 
 運用側で設定してください（コードでは防ぎきれないもの）:
@@ -283,7 +292,8 @@ flowchart LR
 - Issue 自動実装・コンフリクト自動解決の GitHub Actions を削除
 - ブラウザ保存キーの接頭辞を `bb-chat-bot:` に変更（兵庫県版では `bb-hyogo-bot:`）
 - LLM の既定を OpenRouter から Cloudflare Workers AI（無料枠あり・API キー不要）に変更。OpenRouter はキーを設定したときだけ使う
-- 公開先を Vercel から Cloudflare Workers（OpenNext）に変更。振り仮名の解析をサーバーからブラウザへ移動、クライアント IP は `cf-connecting-ip` を優先
+- 公開先を Vercel から Cloudflare Workers に変更。振り仮名の解析をサーバーからブラウザへ移動、クライアント IP は `cf-connecting-ip` を優先
+- 兵庫県版で、フレームワークを Next.js（OpenNext）から Void（Vite）に変更し、画面の切り替え部品を React Aria に置き換え
 
 ## ライセンス
 

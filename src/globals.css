@@ -101,7 +101,7 @@ body {
   height: 100%;
   background: var(--bg-page);
   color: var(--text-body);
-  font-family: var(--font-noto-sans-jp), var(--font-family-sans);
+  font-family: "Noto Sans JP", var(--font-family-sans);
   /* DADS 本文: Std-16N-170（16px / 行間 1.7 / 字間 0.02em） */
   font-size: var(--font-size-16);
   font-weight: var(--font-weight-400);
@@ -110,7 +110,9 @@ body {
 }
 
 /* DADS フォーカスリング: 黒のアウトライン + 黄色のリング */
-:where(a, button, input, textarea, select):focus-visible {
+:where(a, button, input, textarea, select):focus-visible,
+/* React Aria のスイッチは見えない input にフォーカスが入るので、外側の label にリングを出す */
+:where(.furigana-toggle)[data-focus-visible] {
   outline: 4px solid var(--focus-outline);
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--focus-ring);
@@ -239,30 +241,25 @@ body {
   cursor: pointer;
 }
 
-.toggle:hover:not([aria-pressed="true"]) {
+.font-size-options {
+  display: flex;
+  gap: 4px;
+}
+
+/* React Aria の ToggleButton は選択中に data-selected、キーボード操作時のフォーカスに data-focus-visible が付く */
+.toggle[data-hovered]:not([data-selected]) {
   background: var(--key-tint);
 }
 
-.toggle[aria-pressed="true"] {
+.toggle[data-selected] {
   font-weight: var(--font-weight-700);
   color: var(--on-key);
   background: var(--key);
 }
 
-.easy-japanese {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  cursor: pointer;
-}
-
-/* DADS チェックボックス相当 */
-.easy-japanese input {
-  width: 1.5em;
-  height: 1.5em;
-  margin: 0;
-  accent-color: var(--key);
+/* やさしい日本語のスイッチ（見た目は振り仮名のスイッチと同じ。設定欄の中では左寄せ） */
+.furigana-toggle.easy-japanese {
+  margin-left: 0;
 }
 
 /* メッセージ一覧 */
@@ -938,7 +935,7 @@ rt {
   margin-left: 0;
 }
 
-.furigana-toggle:hover {
+.furigana-toggle[data-hovered] {
   background: var(--bg-subtle);
 }
 
@@ -967,11 +964,11 @@ rt {
   transition: transform 0.15s;
 }
 
-.furigana-toggle[aria-checked="true"] .furigana-toggle-track {
+.furigana-toggle[data-selected] .furigana-toggle-track {
   background: var(--key);
 }
 
-.furigana-toggle[aria-checked="true"] .furigana-toggle-thumb {
+.furigana-toggle[data-selected] .furigana-toggle-thumb {
   transform: translateX(16px);
 }
 

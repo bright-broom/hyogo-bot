@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // Web Speech API の最小限の型定義（TypeScript の DOM 型には含まれないため）

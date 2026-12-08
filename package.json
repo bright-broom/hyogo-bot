@@ -5,26 +5,25 @@
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "predev": "node scripts/copy-kuromoji-dict.mjs",
-    "dev": "next dev",
+    "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm run test",
     "crawl": "tsx crawler/cli.ts",
     "prebuild": "npm run check && node scripts/copy-kuromoji-dict.mjs",
-    "build": "next build",
-    "start": "next start",
-    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
+    "build": "vite build && node scripts/copy-static-headers.mjs",
+    "preview": "vite preview",
+    "deploy": "npm run build && wrangler deploy --config dist/ssr/wrangler.json"
   },
   "dependencies": {
     "@digital-go-jp/design-tokens": "^2.1.0",
-    "@opennextjs/cloudflare": "^1.20.19",
+    "@fontsource/noto-sans-jp": "^5.3.2",
+    "@void/react": "1.13.1",
     "kuromoji": "^0.1.2",
-    "next": "^16.4.6",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-aria-components": "^1.23.0",
+    "react-dom": "^19.3.1",
+    "void": "1.13.1"
   },
   "devDependencies": {
     "@types/kuromoji": "^0.1.3",
@@ -34,10 +33,12 @@
     "node-html-parser": "^9.0.16",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.168.0"
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "type": "module"
 }

@@ -17,7 +17,7 @@ import { parseRegistry } from "./registry";
 import { filterUrls, isSitemapIndex, parseSitemapLocs } from "./sitemap";
 import type { PageRecord, Source } from "./types";
 
-const ROOT = resolve(__dirname, "..");
+const ROOT = resolve(import.meta.dirname, "..");
 
 async function sitemapUrls(source: Source): Promise<string[]> {
   const locs: string[] = [];

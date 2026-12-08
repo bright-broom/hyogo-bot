@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BrightBroom Bot 兵庫県版</title>
+    <meta
+      name="description"
+      content="兵庫県の公式情報をもとに、行政手続きや公的制度を案内するチャットボット（兵庫県の公式サービスではありません）"
+    />
+    <!-- モバイルブラウザのアドレスバーの色（ヒーローの常磐色に合わせる） -->
+    <meta name="theme-color" content="#0f3a35" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- 保存済みの文字サイズを描画前に反映する（CSP でインラインスクリプトを禁止しているため別ファイル） -->
+    <script src="/init.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

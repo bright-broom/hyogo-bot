@@ -1,7 +1,7 @@
-// POST /api/chat — 行政相談チャットの入口。
-// ここでは「検証 → レート制限 → プロンプト組み立て → LLM 呼び出し → テキストストリーム返却」の流れだけを書き、
+// /api/chat の本体（フレームワークに依存しない）。
+// 「検証 → レート制限 → プロンプト組み立て → LLM 呼び出し → テキストストリーム返却」の流れだけを書き、
 // 各処理の中身は lib/chat/ 以下のモジュールに置く（それぞれ単体テストあり）。
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+// 入口（routes/api/chat.ts）は Cloudflare のバインディングと waitUntil を渡すだけ。
 import { BLOCKED_REPLY, mentionsBlockedTopic } from "@/lib/chat/blocked";
 import { type AnswerCache, cacheKey, createEdgeCache, dayJst, isCacheable, noopCache } from "@/lib/chat/cache";
 import { loadConfig } from "@/lib/chat/config";
@@ -15,8 +15,15 @@ import { parseChatRequest } from "@/lib/chat/request";
 import { toTextStream } from "@/lib/chat/sse";
 import type { ModelMessage } from "@/lib/chat/types";
 
-export const runtime = "nodejs";
-export const maxDuration = 60;
+/** 入口から渡す Cloudflare 側の情報 */
+export type ChatDeps = {
+  /** 環境変数・シークレット（文字列以外のバインディングは無視する） */
+  env: Record<string, unknown>;
+  /** Workers AI のバインディング（なければ OpenRouter の設定が必要） */
+  ai?: WorkersAiBinding;
+  /** レスポンスを返したあとも処理（キャッシュ保存など）を続けさせる */
+  waitUntil: (promise: Promise<unknown>) => void;
+};
 
 // アイソレート内で共有する（リクエストをまたいでカウントするため）
 const rateLimiter = new RateLimiter();
@@ -32,22 +39,11 @@ function answerCache(): AnswerCache {
   return edge ? createEdgeCache(edge) : noopCache;
 }
 
-/** レスポンスを返したあとも処理（キャッシュ保存など）を続けさせる */
-function waitUntil(promise: Promise<unknown>) {
-  try {
-    getCloudflareContext().ctx.waitUntil(promise);
-  } catch {
-    void promise;
-  }
-}
-
-function workersAiBinding(): WorkersAiBinding | undefined {
-  try {
-    return getCloudflareContext().env.AI as unknown as WorkersAiBinding | undefined;
-  } catch {
-    // Cloudflare 以外（next start など）で動かした場合
-    return undefined;
-  }
+/** バインディングなどを除き、文字列の環境変数だけを取り出す */
+export function stringEnv(env: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (typeof v === "string") out[k] = v;
+  return out;
 }
 
 async function readJson(req: Request, maxBytes: number): Promise<{ ok: true; value: unknown } | { ok: false; res: Response }> {
@@ -68,8 +64,9 @@ async function readJson(req: Request, maxBytes: number): Promise<{ ok: true; val
   }
 }
 
-export async function POST(req: Request) {
-  const config = loadConfig();
+export async function handleChat(req: Request, deps: ChatDeps): Promise<Response> {
+  const config = loadConfig(stringEnv(deps.env));
+  const waitUntil = deps.waitUntil;
 
   if (isCrossSite(req)) return plain("許可されていない送信元です。", 403);
 
@@ -90,7 +87,7 @@ export async function POST(req: Request) {
     return plain(BLOCKED_REPLY, 200);
   }
 
-  const provider: ChatProvider | null = selectProvider(config, workersAiBinding);
+  const provider: ChatProvider | null = selectProvider(config, () => deps.ai);
   if (!provider) {
     log.error("chat.provider_missing");
     return plain("サーバーの設定に問題があります。", 500);
