@@ -13,8 +13,8 @@ const notoSansJp = Noto_Sans_JP({
 });
 
 export const metadata: Metadata = {
-  title: "BrightBroom Bot",
-  description: "行政手続きや公的制度について相談できる行政相談用チャットボット",
+  title: "BrightBroom Bot 兵庫県版",
+  description: "兵庫県の公式情報をもとに、行政手続きや公的制度を案内するチャットボット（兵庫県の公式サービスではありません）",
 };
 
 // モバイルブラウザのアドレスバーの色（ヒーローの常磐色に合わせる）
@@ -23,7 +23,7 @@ export const viewport: Viewport = {
 };
 
 // 保存済みの文字サイズを描画前に反映し、標準サイズで一瞬表示されるのを防ぐ
-const fontSizeInit = `try{var f=localStorage.getItem("bb-chat-bot:font-size");if(f==="large"||f==="xlarge")document.documentElement.dataset.fontSize=f}catch(e){}`;
+const fontSizeInit = `try{var f=localStorage.getItem("bb-hyogo-bot:font-size");if(f==="large"||f==="xlarge")document.documentElement.dataset.fontSize=f}catch(e){}`;
 
 export default function RootLayout({
   children,

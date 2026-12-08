@@ -13,3 +13,5 @@ out/
 public/kuromoji-dict/
 *.tsbuildinfo
 .DS_Store
+# クローラーの出力（県のページ本文を含むのでコミットしない）
+data/

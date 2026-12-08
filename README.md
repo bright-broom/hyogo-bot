@@ -1,12 +1,44 @@
-# BrightBroom Bot（chat-bot）
+# BrightBroom Bot 兵庫県版（hyogo-bot）
 
-行政手続きや公的制度について相談できる、公開の行政相談チャットボットです。BrightBroom が運営しています。
+兵庫県の公式情報をもとに、行政手続きや公的制度を案内するチャットボットです。BrightBroom が個人で運営しており、**兵庫県の公式サービスではありません**。
 
-**公開中: https://bot.brightbroom.dpdns.org**
+**公開予定: https://hyogo-bot.brightbroom.dpdns.org**
 
-[チームみらい](https://github.com/team-mirai) の [mirai-gbot](https://github.com/team-mirai/mirai-gbot) をフォークして改変したものです（ライセンスは同じ AGPL-3.0-or-later）。
+全国向けの [BrightBroom Bot（bright-broom/chat-bot）](https://github.com/bright-broom/chat-bot) を履歴ごと引き継いで作った兵庫県版です。元をたどると [チームみらい](https://github.com/team-mirai) の [mirai-gbot](https://github.com/team-mirai/mirai-gbot) をフォークして改変したもので、ライセンスは同じ AGPL-3.0-or-later です。
 
 Next.js (App Router) + TypeScript のチャットボットで、回答は [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) の LLM（既定は Google Gemma 4）で生成します。API キーは不要で、Workers AI の無料枠（1 日 10,000 Neurons）の範囲なら無料で動きます。[Cloudflare Workers](https://developers.cloudflare.com/workers/) 上で [OpenNext](https://opennext.js.org/cloudflare) を使って動かしています。
+
+## 兵庫県版のロードマップ
+
+Web 検索に頼らず、兵庫県の公式ページを自分で集めて検索インデックス（RAG）を作り、見つかった根拠だけで答える形に移行します。
+
+| フェーズ | 内容 | 状態 |
+| --- | --- | --- |
+| P1 収集 | 県庁サイト（web.pref.hyogo.lg.jp）のクローラー。本文・更新日・問い合わせ先を取り出して保存（`crawler/`、`sources/registry.json`） | 雛形あり |
+| P2 インデックス | 分割・埋め込み（Workers AI）→ Cloudflare Vectorize。本文は R2 | 未着手 |
+| P3 回答 | 検索結果だけを根拠に回答し、出典を必ず付ける。市町の担当なら市町の窓口へ案内 | 未着手 |
+| P4 評価 | `bench/` に兵庫県向けの質問セットを追加し、正しいページを引けたかも測る | 未着手 |
+| P5 公開 | 非公式の明示・免責・リンク切れの監視を入れて公開 | 未着手 |
+| P6 拡張 | 神戸市など県内 41 市町のサイト、PDF、多言語 | 未着手 |
+
+県内の市町は、`sources/registry.json` に 1 件ずつ追加していきます（全国地方公共団体コードで管轄を区別）。
+
+### 県のページの扱い
+
+兵庫県ホームページの文章の著作権は兵庫県にあり、著作権法で認められた範囲を超える複製・転用はできません。このため、集めた本文は検索用にだけ使い、画面には要約と出典リンクだけを出します（本文をそのまま長く表示しない）。集めたデータ（`data/`）はリポジトリに含めません。リンクは通常のリンクで張り、フレーム内には表示しません。
+
+## クローラー（P1）
+
+```bash
+npm run crawl -- --source hyogo-pref --limit 20   # 動作確認（先頭 20 ページ）
+npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回のペース）
+```
+
+- 対象 URL は、分類トップなど `seeds` からリンクを幅優先でたどって集め、最後に県のサイトマップの残りを確認します。県のサイトマップ（約 2 万 3 千件）は古い URL が多く、2026 年 12 月に 60 件を抜き取ったところ 44 件が 404 だったため、サイトマップだけには頼りません
+- `sources/registry.json` の `include` / `exclude` で絞ります。既定では記者発表（`/press/`）・知事関連（`/governor/`）・PDF などのファイルは除外
+- 取り出す項目: タイトル、パンくず、本文（`#tmp_contents`）、更新日（`#tmp_update`）、問い合わせ先（`#tmp_inquiry_cnt` の部署・電話・FAX・メール）、ページ ID、種類（`article` 中身のあるページ / `listing` 分類ページなどの一覧）
+- 結果は `data/pages/<source>.jsonl`（1 行 1 ページ）に出力。2 回目以降は ETag / Last-Modified を使って変わったページだけ取り直します
+- アクセスは 1 秒に 1 回、User-Agent にこのリポジトリの URL を入れて名乗ります
 
 ## ローカルで動かす
 
@@ -27,7 +59,7 @@ npm run preview                  # http://localhost:8787
 
 ## Cloudflare にデプロイ
 
-設定は `wrangler.jsonc`（Worker 名 `chat-bot`）と `open-next.config.ts` にあります。
+設定は `wrangler.jsonc`（Worker 名 `hyogo-bot`）と `open-next.config.ts` にあります。
 
 ### GitHub 連携（Workers Builds、推奨）
 
@@ -38,7 +70,8 @@ GitHub Actions の実行枠を使わずに、Cloudflare 側でビルド・デプ
    - Build command: `npx opennextjs-cloudflare build`
    - Deploy command: `npx opennextjs-cloudflare deploy`
 3. 任意の設定値があれば、Worker の **Settings → Variables and Secrets** に追加（Workers AI を使うだけなら不要）
-4. デプロイすると `https://chat-bot.<アカウント>.workers.dev` で公開される
+4. デプロイすると `https://hyogo-bot.<アカウント>.workers.dev` で公開される
+5. 独自ドメインは Worker の **Settings → Domains & Routes → Add → Custom domain** で `hyogo-bot.brightbroom.dpdns.org` を追加する（1 階層のサブドメインなので、無料の Universal SSL の対象になる）
 
 以降は `main` への push で本番が自動デプロイされます。
 
@@ -191,7 +224,7 @@ flowchart LR
   build --> check{"npm run check<br/>型チェック + テスト"}
   check -- "失敗" --> stopx["ビルド中止<br/>本番は前の版のまま"]
   check -- "成功" --> next["next build → OpenNext"]
-  next --> deploy["本番にデプロイ<br/>bot.brightbroom.dpdns.org"]
+  next --> deploy["本番にデプロイ<br/>hyogo-bot.brightbroom.dpdns.org"]
 ```
 
 `npm run build` の前に `npm run check` が自動で走るため、型エラーやテストの失敗があると Cloudflare のビルド（Workers Builds）も止まり、本番には出ません。GitHub Actions は使っていません。
@@ -248,7 +281,7 @@ flowchart LR
 - 元プロジェクト固有の回答 NG 人物の指定を削除（仕組みは残しています）
 - トップのプロトタイプ告知（YouTube 配信へのリンク）を削除
 - Issue 自動実装・コンフリクト自動解決の GitHub Actions を削除
-- ブラウザ保存キーの接頭辞を `bb-chat-bot:` に変更
+- ブラウザ保存キーの接頭辞を `bb-chat-bot:` に変更（兵庫県版では `bb-hyogo-bot:`）
 - LLM の既定を OpenRouter から Cloudflare Workers AI（無料枠あり・API キー不要）に変更。OpenRouter はキーを設定したときだけ使う
 - 公開先を Vercel から Cloudflare Workers（OpenNext）に変更。振り仮名の解析をサーバーからブラウザへ移動、クライアント IP は `cf-connecting-ip` を優先
 
@@ -256,7 +289,7 @@ flowchart LR
 
 [GNU Affero General Public License v3.0 or later](LICENSE)（AGPL-3.0-or-later）で公開しています。
 
-AGPL のため、このソフトウェアを改変してネットワーク越しにサービスとして提供する場合は、利用者に対して改変後のソースコードを入手できる手段を提供する必要があります。このリポジトリ（https://github.com/bright-broom/chat-bot）を公開しておくことで、その条件を満たしています。
+AGPL のため、このソフトウェアを改変してネットワーク越しにサービスとして提供する場合は、利用者に対して改変後のソースコードを入手できる手段を提供する必要があります。このリポジトリ（https://github.com/bright-broom/hyogo-bot）を公開しておくことで、その条件を満たしています。
 
 Copyright (C) チームみらい（mirai-gbot の原著作者）  
 Copyright (C) 2026 BrightBroom（改変部分）

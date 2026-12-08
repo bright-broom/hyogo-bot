@@ -10,7 +10,7 @@ import { Composer } from "./chat/Composer";
 import { MessageActions, TypingIndicator } from "./chat/MessageActions";
 import type { Mode } from "@/lib/chat/types";
 
-const FURIGANA_KEY = "bb-chat-bot:furigana";
+const FURIGANA_KEY = "bb-hyogo-bot:furigana";
 
 type Message = { role: "user" | "assistant"; content: string; error?: boolean; stopped?: boolean };
 
@@ -41,8 +41,8 @@ const FONT_SIZES = [
 type FontSize = (typeof FONT_SIZES)[number]["value"];
 
 // 設定はブラウザに保存する（layout.tsx の初期化スクリプトと同じキー）
-const FONT_SIZE_KEY = "bb-chat-bot:font-size";
-const EASY_JAPANESE_KEY = "bb-chat-bot:easy-japanese";
+const FONT_SIZE_KEY = "bb-hyogo-bot:font-size";
+const EASY_JAPANESE_KEY = "bb-hyogo-bot:easy-japanese";
 
 function isFontSize(v: string | null): v is FontSize {
   return FONT_SIZES.some((f) => f.value === v);
