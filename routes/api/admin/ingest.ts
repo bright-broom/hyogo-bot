@@ -2,7 +2,7 @@
 // 送り手は scripts/upload-index.ts。合言葉（シークレット INGEST_TOKEN）がないと使えない。
 // 無料プランの CPU 上限（1 回 10ms）に収まるよう、1 回に送るのは数ページにする。
 import { defineHandler } from "void";
-import { type D1Like, type EmbedderLike, type IndexPage, type VectorizeLike, ingestPages, vectorId } from "../../../lib/rag/store";
+import { type D1Like, type EmbedderLike, type IndexPage, type VectorizeLike, deleteStatements, ingestPages, vectorId } from "../../../lib/rag/store";
 
 const MAX_PAGES = 10;
 
@@ -33,13 +33,7 @@ export const POST = defineHandler(async (c) => {
 
   const result = await ingestPages({ db: env.DB, vectorize: env.VECTORIZE, ai: env.AI }, pages);
   if (deleted.length) {
-    await env.DB.batch(
-      deleted.flatMap((url) => [
-        env.DB!.prepare("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE url = ?1)").bind(url),
-        env.DB!.prepare("DELETE FROM chunks WHERE url = ?1").bind(url),
-        env.DB!.prepare("DELETE FROM pages WHERE url = ?1").bind(url),
-      ]),
-    );
+    await env.DB.batch(deleted.flatMap((url) => deleteStatements(env.DB!, url)));
     if (env.VECTORIZE) await env.VECTORIZE.deleteByIds(await Promise.all(deleted.map(vectorId)));
   }
   return { ...result, deleted: deleted.length };

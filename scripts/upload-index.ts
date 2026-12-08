@@ -81,10 +81,12 @@ const toIndexPage = (r: PageRecord): IndexPage => ({
   contentHash: r.contentHash,
   chunks: chunkText(r.text),
   vector: vectorUrls.has(r.url),
+  etag: r.etag,
+  lastModified: r.lastModified,
 });
 
 // D1 の書き込み行数の目安（ページ 1 + 断片ごとに本体 1・索引 2 + 削除ぶん）
-const rowsOf = (p: IndexPage) => 4 + p.chunks.length * 3;
+const rowsOf = (p: IndexPage) => 5 + p.chunks.length * 3;
 
 async function post(body: unknown): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
