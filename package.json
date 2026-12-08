@@ -1,5 +1,5 @@
 {
-  "name": "brightbroom-chat-bot",
+  "name": "brightbroom-hyogo-bot",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm run test",
+    "crawl": "tsx crawler/cli.ts",
     "prebuild": "npm run check && node scripts/copy-kuromoji-dict.mjs",
     "build": "next build",
     "start": "next start",
@@ -30,6 +31,8 @@
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "node-html-parser": "^9.0.16",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
     "wrangler": "^4.168.0"

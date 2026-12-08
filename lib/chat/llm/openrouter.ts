@@ -26,7 +26,7 @@ export function createOpenRouterProvider(opts: OpenRouterOptions): ChatProvider 
         headers: {
           Authorization: `Bearer ${opts.apiKey}`,
           "Content-Type": "application/json",
-          "X-Title": "brightbroom-chat-bot",
+          "X-Title": "brightbroom-hyogo-bot",
         },
         body: JSON.stringify({
           model: opts.model,

@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "chat-bot",
+  "name": "hyogo-bot",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -11,7 +11,7 @@
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "chat-bot"
+      "service": "hyogo-bot"
     }
   ],
   // Workers AI（LLM）。OPENROUTER_API_KEY を設定しない場合はこれで回答を生成する
