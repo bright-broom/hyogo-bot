@@ -1,0 +1,32 @@
+{
+  "$comment": "クロール対象の自治体サイトの台帳。市町を増やすときは sources に 1 件足す。lgCode は全国地方公共団体コード（6 桁、検査数字込み）。県のサイトマップは古い URL が多い（2026-12 の抜き取りで約 7 割が 404）ため、seeds からリンクもたどる。",
+  "sources": [
+    {
+      "id": "hyogo-pref",
+      "name": "兵庫県",
+      "lgCode": "280003",
+      "jurisdiction": "pref",
+      "baseUrl": "https://web.pref.hyogo.lg.jp/",
+      "sitemaps": ["https://web.pref.hyogo.lg.jp/sitemap.xml"],
+      "seeds": [
+        "https://web.pref.hyogo.lg.jp/index.html",
+        "https://web.pref.hyogo.lg.jp/safe/index.html",
+        "https://web.pref.hyogo.lg.jp/life/index.html",
+        "https://web.pref.hyogo.lg.jp/health/index.html",
+        "https://web.pref.hyogo.lg.jp/work/index.html",
+        "https://web.pref.hyogo.lg.jp/aff/index.html",
+        "https://web.pref.hyogo.lg.jp/kosodate/index.html",
+        "https://web.pref.hyogo.lg.jp/hojo_yushi/index.html",
+        "https://web.pref.hyogo.lg.jp/org/index.html",
+        "https://web.pref.hyogo.lg.jp/interaction/index.html",
+        "https://web.pref.hyogo.lg.jp/pref/index.html"
+      ],
+      "maxPages": 20000,
+      "include": ["^/"],
+      "exclude": ["^/press/", "^/governor/", "^/cgi-bin/", "\\.(pdf|docx?|xlsx?|zip|jpe?g|png|gif)$"],
+      "extractor": "hyogo-pref",
+      "intervalMs": 1000,
+      "enabled": true
+    }
+  ]
+}
