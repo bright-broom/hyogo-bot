@@ -2,7 +2,7 @@
 
 兵庫県の公式情報をもとに、行政手続きや公的制度を案内するチャットボットです。BrightBroom が個人で運営しており、**兵庫県の公式サービスではありません**。
 
-**公開予定: https://hyogo-bot.brightbroom.dpdns.org**
+**公開中: https://hyogo-bot.brightbroom.dpdns.org**
 
 全国向けの [BrightBroom Bot（bright-broom/chat-bot）](https://github.com/bright-broom/chat-bot) を履歴ごと引き継いで作った兵庫県版です。元をたどると [チームみらい](https://github.com/team-mirai) の [mirai-gbot](https://github.com/team-mirai/mirai-gbot) をフォークして改変したもので、ライセンスは同じ AGPL-3.0-or-later です。
 
