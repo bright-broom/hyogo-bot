@@ -15,7 +15,7 @@ Web 検索に頼らず、兵庫県の公式ページを自分で集めて検索�
 | フェーズ | 内容 | 状態 |
 | --- | --- | --- |
 | P1 収集 | 県庁サイト（web.pref.hyogo.lg.jp）のクローラー。本文・更新日・問い合わせ先を取り出して保存（`crawler/`、`sources/registry.json`） | 雛形あり |
-| P2 インデックス | 分割・埋め込み（Workers AI）→ Cloudflare Vectorize。本文は R2 | 未着手 |
+| P2 インデックス | D1 の全文検索（全ページ）＋ Vectorize の意味検索（主要ページ）。取り込み API と送信スクリプト | 進行中 |
 | P3 回答 | 検索結果だけを根拠に回答し、出典を必ず付ける。市町の担当なら市町の窓口へ案内 | 未着手 |
 | P4 評価 | `bench/` に兵庫県向けの質問セットを追加し、正しいページを引けたかも測る | 未着手 |
 | P5 公開 | 非公式の明示・免責・リンク切れの監視を入れて公開 | 未着手 |
@@ -39,6 +39,22 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 - 取り出す項目: タイトル、パンくず、本文（`#tmp_contents`）、更新日（`#tmp_update`）、問い合わせ先（`#tmp_inquiry_cnt` の部署・電話・FAX・メール）、ページ ID、種類（`article` 中身のあるページ / `listing` 分類ページなどの一覧）
 - 結果は `data/pages/<source>.jsonl`（1 行 1 ページ）に出力。2 回目以降は ETag / Last-Modified を使って変わったページだけ取り直します
 - アクセスは 1 秒に 1 回、User-Agent にこのリポジトリの URL を入れて名乗ります
+
+## 検索インデックス（P2）
+
+回答の根拠にする県のページを、Cloudflare の無料枠の中で 2 通りに索引しています。
+
+- **全文検索（D1・全ページ）**: 本文を 500 字前後の断片に分け、2 文字ずつずらした組（bigram）にして FTS5 に入れる（`lib/rag/text.ts`・`db/schema.sql`）。日本語の単語分割がなくても「申請」のような 2 文字の語まで部分一致で見つかる
+- **意味検索（Vectorize・主要ページ）**: Workers AI の `@cf/baai/bge-m3`（1024 次元）で埋め込みを作る。無料枠の保存量（500 万次元）に収まるよう、中身のあるページを更新日の新しい順に約 4,500 件まで入れる
+- 質問が来たら両方で探し、順位を混ぜて上位 4 ページを「資料」としてプロンプトに入れる（`lib/rag/search.ts`）。資料がなければ推測せず窓口を案内させる
+
+取り込みの流れ:
+
+1. `npm run crawl` で県のページを集める（途中で止めても続きから再開）
+2. `INGEST_TOKEN=... npm run upload-index` で、変わったページだけを本番の `/api/admin/ingest` に送る。D1 の無料枠（1 日 10 万行の書き込み）を超えないよう、1 回に書く量を区切る（`--max-rows`、既定 8 万行。続きは翌日）
+3. `/api/admin/ingest` は Worker のシークレット `INGEST_TOKEN`（32 文字以上）がないと使えない
+
+D1 のデータベース `hyogo-bot` はダッシュボードで作成済み（`void.config.ts`）。Vectorize のインデックス `hyogo-bot-pages` はダッシュボードから作れないため、Workers Builds のビルド時に `scripts/ensure-vectorize.mjs` が作る。
 
 ## ローカルで動かす
 

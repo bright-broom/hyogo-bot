@@ -6,7 +6,10 @@
 //
 // 出力: <out>/<source>.jsonl（1 行 1 ページ）。前回の出力があれば ETag / Last-Modified を使い、
 // 変わっていないページは前回のレコードをそのまま引き継ぐ。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+//
+// 途中で止まっても続きから再開できるよう、確認したページを 1 件ずつ <out>/<source>.progress.jsonl に追記する。
+// 次に起動したときに progress があれば、そこまでの結果と見つけたリンクを読み戻して続きから回る（--fresh で破棄）。
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getExtractor } from "./extract";
@@ -51,6 +54,7 @@ async function main() {
       source: { type: "string", default: "hyogo-pref" },
       limit: { type: "string" },
       out: { type: "string", default: "data/pages" },
+      fresh: { type: "boolean", default: false },
     },
   });
   const registry = parseRegistry(JSON.parse(readFileSync(join(ROOT, "sources/registry.json"), "utf8")));
@@ -73,10 +77,10 @@ async function main() {
   console.log(`[${source.id}] 起点 ${queue.length} 件・サイトマップ ${fromSitemap.length} 件（前回 ${previous.size} 件）、上限 ${maxPages} 件`);
 
   const get = createFetcher({ intervalMs: source.intervalMs });
-  const records: PageRecord[] = [];
-  const stats = { ok: 0, unchanged: 0, empty: 0, skipped: 0, error: 0, discovered: 0 };
-  const enqueue = (html: string, url: string) => {
-    for (const link of extractLinks(html, url, source)) {
+  const records = new Map<string, PageRecord>();
+  const stats = { ok: 0, unchanged: 0, empty: 0, skipped: 0, error: 0, discovered: 0, resumed: 0 };
+  const addLinks = (links: string[]) => {
+    for (const link of links) {
       if (queued.has(link)) continue;
       queued.add(link);
       queue.push(link);
@@ -84,8 +88,30 @@ async function main() {
     }
   };
 
-  let visited = 0;
+  // 途中経過（再開用）。1 行 = { u: URL, s: 結果, l?: 見つけたリンク, r?: レコード }
+  type Progress = { u: string; s: keyof typeof stats; l?: string[]; r?: PageRecord };
+  const progressPath = join(outDir, `${source.id}.progress.jsonl`);
+  if (values.fresh) rmSync(progressPath, { force: true });
   const seen = new Set<string>();
+  if (existsSync(progressPath)) {
+    for (const line of readFileSync(progressPath, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      let p: Progress;
+      try {
+        p = JSON.parse(line);
+      } catch {
+        continue; // 書きかけの最終行
+      }
+      seen.add(p.u);
+      if (p.r) records.set(p.u, p.r);
+      if (p.l) addLinks(p.l);
+      stats.resumed++;
+    }
+    console.log(`[${source.id}] 前回の途中から再開（確認済み ${seen.size} 件）`);
+  }
+  const record = (p: Progress) => appendFileSync(progressPath, JSON.stringify(p) + "\n");
+
+  let visited = seen.size;
   for (let i = 0; visited < maxPages; i++) {
     if (i >= queue.length) {
       if (sitemapAdded) break;
@@ -94,42 +120,52 @@ async function main() {
       if (i >= queue.length) break;
     }
     const url = queue[i];
+    if (seen.has(url)) continue;
     visited++;
     seen.add(url);
     const prev = previous.get(url);
     const r = await get(url, { etag: prev?.etag, lastModified: prev?.lastModified });
     if (r.status === "not-modified" && prev) {
       // 変わっていないページはリンクをたどれない（HTML がない）が、前回の起点に含めているので取りこぼさない
-      records.push(prev);
+      records.set(url, prev);
       stats.unchanged++;
+      record({ u: url, s: "unchanged", r: prev });
     } else if (r.status === "ok") {
-      enqueue(r.html, url);
+      const links = extractLinks(r.html, url, source);
+      addLinks(links);
       const page = extract(r.html, url);
       if (page) {
-        records.push(toRecord(page, { url, source, fetchedAt: new Date(), etag: r.etag, lastModified: r.lastModified }));
+        const rec = toRecord(page, { url, source, fetchedAt: new Date(), etag: r.etag, lastModified: r.lastModified });
+        records.set(url, rec);
         stats.ok++;
+        record({ u: url, s: "ok", l: links, r: rec });
       } else {
         stats.empty++;
+        record({ u: url, s: "empty", l: links });
       }
     } else if (r.status === "skipped" || r.status === "not-modified") {
       // 404 などは前回のレコードも捨てる（ページが消えた）
       stats.skipped++;
+      record({ u: url, s: "skipped" });
     } else {
       stats.error++;
       // 一時的な失敗なら前回の内容を残す
-      if (prev) records.push(prev);
+      if (prev) records.set(url, prev);
+      record({ u: url, s: "error", r: prev });
       console.warn(`  ! ${url}: ${r.reason}`);
     }
     if (visited % 100 === 0) console.log(`  ${visited}/${Math.min(queue.length, maxPages)}`, stats);
   }
 
   // 上限で打ち切ったときは、今回確認できなかったページの前回分を残す
-  for (const [url, rec] of previous) if (!seen.has(url)) records.push(rec);
+  for (const [url, rec] of previous) if (!seen.has(url)) records.set(url, rec);
 
   // 途中で落ちても前回のファイルを壊さないよう、一時ファイルに書いてから置き換える
   const tmp = `${outPath}.tmp`;
-  writeFileSync(tmp, records.map((r) => JSON.stringify(r)).join("\n") + (records.length ? "\n" : ""));
+  const all = [...records.values()];
+  writeFileSync(tmp, all.map((r) => JSON.stringify(r)).join("\n") + (all.length ? "\n" : ""));
   renameSync(tmp, outPath);
+  rmSync(progressPath, { force: true });
   console.log(`[${source.id}] 完了（${visited} 件を確認）`, stats, `→ ${outPath}`);
 }
 
