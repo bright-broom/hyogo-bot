@@ -54,7 +54,7 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 2. `INGEST_TOKEN=... npm run upload-index` で、変わったページだけを本番の `/api/admin/ingest` に送る。D1 の無料枠（1 日 10 万行の書き込み）を超えないよう、1 回に書く量を区切る（`--max-rows`、既定 8 万行。続きは翌日）
 3. `/api/admin/ingest` は Worker のシークレット `INGEST_TOKEN`（32 文字以上）がないと使えない
 
-D1 のデータベース `hyogo-bot` はダッシュボードで作成済み（`void.config.ts`）。Vectorize のインデックス `hyogo-bot-pages` はダッシュボードから作れないため、Workers Builds のビルド時に `scripts/ensure-vectorize.mjs` が作る。
+D1 のデータベース `hyogo-bot` はダッシュボードで作成済み（`void.config.ts`）。Vectorize のインデックス `hyogo-bot-pages`（1024 次元・cosine）はダッシュボードから作れないため、Workers Builds のビルド時に `scripts/ensure-vectorize.mjs` が作る（作成済み）。
 
 ## ローカルで動かす
 
