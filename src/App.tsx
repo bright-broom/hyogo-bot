@@ -1,6 +1,8 @@
-"use client";
-
 import { ReactNode, useEffect, useRef, useState } from "react";
+// React Aria: キーボード操作・読み上げ・タッチの扱いを W3C の ARIA Authoring Practices どおりにそろえる部品
+import { Switch } from "react-aria-components/Switch";
+import { ToggleButton } from "react-aria-components/ToggleButton";
+import { ToggleButtonGroup } from "react-aria-components/ToggleButtonGroup";
 import { Markdown } from "./Markdown";
 import { useSpeechRecognition } from "./useSpeechRecognition";
 import { FuriganaContext, FuriganaText } from "./Furigana";
@@ -40,7 +42,7 @@ const FONT_SIZES = [
 ] as const;
 type FontSize = (typeof FONT_SIZES)[number]["value"];
 
-// 設定はブラウザに保存する（layout.tsx の初期化スクリプトと同じキー）
+// 設定はブラウザに保存する（public/init.js と同じキー）
 const FONT_SIZE_KEY = "bb-hyogo-bot:font-size";
 const EASY_JAPANESE_KEY = "bb-hyogo-bot:easy-japanese";
 
@@ -269,29 +271,27 @@ export default function Home() {
   );
 
   const furiganaToggle = (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={furigana}
-      className="furigana-toggle"
-      onClick={toggleFurigana}
-    >
-      <span className="furigana-toggle-label">
-        <ruby>
-          振<rp>(</rp><rt>ふ</rt><rp>)</rp>
-        </ruby>
-        り
-        <ruby>
-          仮名<rp>(</rp><rt>がな</rt><rp>)</rp>
-        </ruby>
-      </span>
-      <span className="furigana-toggle-track" aria-hidden="true">
-        <span className="furigana-toggle-thumb" />
-      </span>
-      <span className="furigana-toggle-state" aria-hidden="true">
-        {furigana ? "オン" : "オフ"}
-      </span>
-    </button>
+    <Switch className="furigana-toggle" isSelected={furigana} onChange={toggleFurigana}>
+      {({ isSelected }) => (
+        <>
+          <span className="furigana-toggle-label">
+            <ruby>
+              振<rp>(</rp><rt>ふ</rt><rp>)</rp>
+            </ruby>
+            り
+            <ruby>
+              仮名<rp>(</rp><rt>がな</rt><rp>)</rp>
+            </ruby>
+          </span>
+          <span className="furigana-toggle-track" aria-hidden="true">
+            <span className="furigana-toggle-thumb" />
+          </span>
+          <span className="furigana-toggle-state" aria-hidden="true">
+            {isSelected ? "オン" : "オフ"}
+          </span>
+        </>
+      )}
+    </Switch>
   );
 
   const micButton = speech.supported ? (
@@ -320,30 +320,41 @@ export default function Home() {
   // 表示設定（文字サイズ・やさしい日本語）。トップとチャット画面のヘッダー下に出す
   const settings = (
     <div className="settings">
-      <div className="font-size" role="group" aria-label="文字サイズ">
+      <div className="font-size">
         <span className="settings-label" aria-hidden="true">
           文字サイズ
         </span>
-        {FONT_SIZES.map((f) => (
-          <button
-            key={f.value}
-            type="button"
-            className="toggle"
-            aria-pressed={fontSize === f.value}
-            onClick={() => changeFontSize(f.value)}
-          >
-            {f.label}
-          </button>
-        ))}
+        <ToggleButtonGroup
+          className="font-size-options"
+          aria-label="文字サイズ"
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={[fontSize]}
+          onSelectionChange={(keys) => {
+            const [next] = keys;
+            if (typeof next === "string" && isFontSize(next)) changeFontSize(next);
+          }}
+        >
+          {FONT_SIZES.map((f) => (
+            <ToggleButton key={f.value} id={f.value} className="toggle">
+              {f.label}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
       </div>
-      <label className="easy-japanese">
-        <input
-          type="checkbox"
-          checked={easyJapanese}
-          onChange={(e) => changeEasyJapanese(e.target.checked)}
-        />
-        やさしい日本語
-      </label>
+      <Switch className="furigana-toggle easy-japanese" isSelected={easyJapanese} onChange={changeEasyJapanese}>
+        {({ isSelected }) => (
+          <>
+            <span className="furigana-toggle-label">やさしい日本語</span>
+            <span className="furigana-toggle-track" aria-hidden="true">
+              <span className="furigana-toggle-thumb" />
+            </span>
+            <span className="furigana-toggle-state" aria-hidden="true">
+              {isSelected ? "オン" : "オフ"}
+            </span>
+          </>
+        )}
+      </Switch>
     </div>
   );
 

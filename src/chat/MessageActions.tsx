@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 
 /** 回答の下に出す操作（コピー・もう一度送る） */

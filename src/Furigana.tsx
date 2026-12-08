@@ -1,5 +1,3 @@
-"use client";
-
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import { annotate, type Segment, type Tokenizer } from "../lib/furigana-core";
 

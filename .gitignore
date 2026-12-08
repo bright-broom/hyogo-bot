@@ -4,8 +4,7 @@ node_modules/
 .next/
 out/
 .vercel
-# Cloudflare / OpenNext
-.open-next/
+# Cloudflare
 .wrangler/
 .dev.vars*
 !.dev.vars.example
@@ -15,3 +14,9 @@ public/kuromoji-dict/
 .DS_Store
 # クローラーの出力（県のページ本文を含むのでコミットしない）
 data/
+
+# Vite / Void
+dist/
+.void/
+.cloudflare/
+.void-wrangler.jsonc
