@@ -14,6 +14,7 @@ const base = {
   mode: "chat" as const,
   easyJapanese: false,
   day: "2026-11-28",
+  sources: "[資料1] 架空の制度",
   question: "引っ越したときに必要な手続きは？",
 };
 
@@ -44,6 +45,7 @@ describe("cacheKey", () => {
     ["モード", { mode: "support" as const }],
     ["やさしい日本語", { easyJapanese: true }],
     ["日付", { day: "2026-11-29" }],
+    ["資料の内容", { sources: "[資料1] 架空の制度（更新後）" }],
     ["質問", { question: "別の質問" }],
   ])("%s が違えば別のキー", async (_label, diff) => {
     expect(await cacheKey(base)).not.toBe(await cacheKey({ ...base, ...diff }));

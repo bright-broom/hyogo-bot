@@ -2,7 +2,7 @@
 // OpenAI 互換形式（choices[].delta.content、OpenRouter・新しい Workers AI モデル）と
 // Workers AI の従来形式（response）の両方に対応する。思考（reasoning）部分は流さない。
 
-import type { TextTransform } from "./citations";
+import type { TextTransform } from "./transform";
 
 export type Citation = { url: string; title?: string };
 

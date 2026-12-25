@@ -11,9 +11,11 @@ import { RateLimiter, clientIp, isCrossSite } from "@/lib/chat/guard";
 import { type ChatProvider, UpstreamError, selectProvider } from "@/lib/chat/llm";
 import type { WorkersAiBinding } from "@/lib/chat/llm/workers-ai";
 import { errorSummary, log } from "@/lib/chat/log";
+import { type NumberCheck, createNumberCheck } from "@/lib/chat/numbers";
 import { PROMPT_VERSION, systemPrompt, todayJst } from "@/lib/chat/prompts";
 import { parseChatRequest } from "@/lib/chat/request";
 import { toTextStream } from "@/lib/chat/sse";
+import { chain } from "@/lib/chat/transform";
 import type { ChatMessage, Mode, ModelMessage } from "@/lib/chat/types";
 import { type Source, formatSources, searchSources } from "@/lib/rag/search";
 import { type D1Like, type EmbedderLike, type VectorizeLike, requestRecheck } from "@/lib/rag/store";
@@ -120,7 +122,11 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
     return plain("サーバーの設定に問題があります。", 500);
   }
 
-  // 1 問目の短い質問は、同じ日・同じ設定の回答をエッジキャッシュから返す（LLM を呼ばない）
+  // 検索できない環境（D1 なし）では undefined、見つからなければ空の配列
+  const found = deps.db ? await findSources(deps, deps.db, messages, mode) : undefined;
+  const sources = found && (found.length ? formatSources(found) : null);
+
+  // 1 問目の短い質問は、同じ日・同じ設定・同じ資料の回答をエッジキャッシュから返す（LLM を呼ばない）
   const cache = answerCache();
   const key = isCacheable(messages)
     ? await cacheKey({
@@ -129,6 +135,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         mode,
         easyJapanese,
         day: dayJst(),
+        sources: sources ?? "",
         question: messages[0].content,
       })
     : null;
@@ -140,9 +147,6 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
     }
   }
 
-  // 検索できない環境（D1 なし）では undefined、見つからなければ空の配列
-  const found = deps.db ? await findSources(deps, deps.db, messages, mode) : undefined;
-
   const modelMessages: ModelMessage[] = [
     {
       role: "system",
@@ -150,7 +154,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         webSearch: provider.webSearch,
         allowedDomains: config.allowedDomains,
         today: todayJst(),
-        sources: found && (found.length ? formatSources(found) : null),
+        sources,
       }),
     },
     ...messages,
@@ -172,9 +176,14 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
     return plain("回答の生成に失敗しました。時間をおいてお試しください。", 502);
   }
 
+  // 番地・電話番号・金額を、渡した資料（と利用者自身の発言）にあるものだけに限り、そのあと出典をリンクにする。
+  // Web 検索を使うときは、根拠が手元にないので照合せず、出典もモデルに任せる
+  const numbers: NumberCheck = { corrected: 0, withheld: 0 };
+  const known = modelMessages.filter((m) => m.role !== "assistant").map((m) => m.content).join("\n");
+  const transform = found && !provider.webSearch ? chain(createNumberCheck(known, numbers), createCitationTransform(found)) : undefined;
+
   const stream = toTextStream(upstream, {
-    // Web 検索を使うときは、出典はモデルが検索結果から付ける
-    transform: found && !provider.webSearch ? createCitationTransform(found) : undefined,
+    transform,
     // 念のため許可ドメイン以外の出典は表示しない
     acceptCitation: (url) => {
       const safe = safeCitationUrl(url);
@@ -192,6 +201,8 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         chars: text.length,
         historyMessages: messages.length,
         sources: found?.length ?? 0,
+        numbersCorrected: numbers.corrected,
+        numbersWithheld: numbers.withheld,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
       });

@@ -1,6 +1,7 @@
 // 質問に関係するページを探し、回答の根拠（資料）としてプロンプトに渡す形にする。
 // 全文検索（D1・全ページ）と意味検索（Vectorize・主要ページ）の結果を順位で混ぜ（Reciprocal Rank Fusion）、
 // 語の一致・年度の新しさなどで並べ直す（rank.ts）。
+import { placesIn } from "./places";
 import { type Candidate, type Chunk, scorePage, selectExcerpts } from "./rank";
 import { type D1Like, type EmbedderLike, type VectorizeLike, embed } from "./store";
 import { ftsQuery, keywords, synonyms } from "./text";
@@ -19,7 +20,7 @@ type PageRow = { url: string; title: string; breadcrumb: string; updated_at: str
 
 const RRF_K = 60;
 /** 資料ごとの本文の長さ（上位ほど長く）。合計がそのまま毎回の入力トークンになる */
-const EXCERPT_CHARS = [1500, 1000, 800, 600];
+const EXCERPT_CHARS = [2000, 1000, 700, 500];
 /** 1 ページから読む断片の上限（長大なページで D1 の読み取り量が増えすぎないように） */
 const MAX_CHUNKS_PER_PAGE = 40;
 
@@ -92,6 +93,7 @@ export async function searchSources(deps: SearchDeps, question: string, opts: Se
     .all<PageRow>();
 
   const words = [...new Set([...keywords(question), ...synonyms(question)])];
+  const places = placesIn(question);
   const candidate = (p: PageRow): Candidate => ({
     title: p.title,
     breadcrumb: p.breadcrumb,
@@ -101,7 +103,7 @@ export async function searchSources(deps: SearchDeps, question: string, opts: Se
     base: base.get(p.url)!,
   });
   const top = pages
-    .map((page) => ({ page, score: scorePage(candidate(page), { question, words, today }) }))
+    .map((page) => ({ page, score: scorePage(candidate(page), { question, words, places, today }) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, maxSources)
     .map(({ page }) => page);
