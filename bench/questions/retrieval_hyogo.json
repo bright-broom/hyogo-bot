@@ -18,5 +18,8 @@
   {"question": "パスポートの手数料はいくら？", "urls": ["https://www.hyogo-passport.jp/main/uketori.html"], "facts": ["円"]},
   {"question": "高齢者の免許更新で必要な講習は？", "urls": ["https://www.police.pref.hyogo.lg.jp/traffic/license/updata/index.htm"], "facts": ["高齢者講習"]},
   {"question": "免許証をなくしたときの再交付は？", "urls": ["https://www.police.pref.hyogo.lg.jp/traffic/license/saikofu/index.htm"], "facts": ["再交付"]},
-  {"question": "パスポートの窓口は年末年始も開いている？", "urls": ["https://www.hyogo-passport.jp/important/193.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_055.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_056.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_057.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_058.html"], "facts": ["12月29日"]}
+  {"question": "パスポートの窓口は年末年始も開いている？", "urls": ["https://www.hyogo-passport.jp/important/193.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_055.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_056.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_057.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_058.html"], "facts": ["12月29日"]},
+  {"question": "県営住宅の申し込み方法", "urls": ["https://web.pref.hyogo.lg.jp/ks28/wd29_000000011.html"], "facts": ["募集住宅一覧表", "郵送"]},
+  {"question": "県営住宅の募集時期はいつ？", "urls": ["https://web.pref.hyogo.lg.jp/ks28/wd29_000000011.html"], "facts": ["毎月募集"]},
+  {"question": "県営住宅に入れる条件は？", "urls": ["https://web.pref.hyogo.lg.jp/ks28/wd29_000000011.html"], "facts": ["収入", "住宅に困"]}
 ]

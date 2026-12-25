@@ -7,7 +7,7 @@ import { reiwaFiscalYear, scorePage, selectExcerpts } from "@/lib/rag/rank";
 import { type D1Like, type IndexPage, type VectorizeLike, chunkId, ingestPages, requestRecheck } from "@/lib/rag/store";
 import { prioritizeSmallSources, refreshBatch } from "@/lib/rag/refresh";
 import { parseRegistry } from "@/crawler/registry";
-import { asksLocation, chunkText, clip, ftsQuery, keywords, searchQuestion, synonyms, toBigramText } from "@/lib/rag/text";
+import { asksLocation, chunkText, clip, ftsQuery, ftsQueryAll, keywords, searchQuestion, synonyms, toBigramText } from "@/lib/rag/text";
 import { fakeD1 } from "./helpers/d1";
 
 const TODAY = { today: "2026-12-25" };
@@ -300,6 +300,21 @@ describe("質問の読み取り", () => {
     expect(keywords("兵庫県とは")).toEqual(["兵庫県"]);
   });
 
+  it("すべての語がそろう断片を探す式を作る（知りたい項目の語は条件にしない）", () => {
+    expect(ftsQueryAll("県営住宅の申し込み")).toBe('("申し し込" OR "申込" OR "申込 込方 方法" OR "募集") AND ("県営 営住 住宅")');
+    expect(keywords("県営住宅の申し込み方法")).toEqual(["申し込", "県営住宅"]);
+    expect(ftsQueryAll("県営住宅の電話番号は？")).toBeNull();
+    expect(ftsQueryAll("最低賃金は？")).toBeNull();
+  });
+
+  it("よくある語のページに埋もれず、すべての語がそろうページを見つける", async () => {
+    const db = fakeD1();
+    const noise = Array.from({ length: 30 }, (_, i) => page(`https://x/n${i}`, `寄附${i}`, "申し込み 申し込み 申し込み"));
+    await ingestPages({ db }, [...noise, page("https://x/house", "県営住宅の募集", `${"県営住宅の説明です。".repeat(30)}申込は郵送です。`)]);
+    const found = await searchSources({ db }, "県営住宅の申し込み", { ...TODAY, ftsLimit: 4 });
+    expect(found[0].url).toBe("https://x/house");
+  });
+
   it("話し言葉を公式ページの言葉でも探す", () => {
     expect(synonyms("引っ越しの手続き")).toContain("転入");
     expect(synonyms("こんにちは")).toEqual([]);
@@ -346,6 +361,11 @@ describe("rank", () => {
   it("一覧ページ・長く更新されていないページを下げる", () => {
     expect(scorePage({ ...c, kind: "listing" }, ctx)).toBeLessThan(scorePage(c, ctx));
     expect(scorePage({ ...c, updatedAt: "2019-04-01" }, ctx)).toBeLessThan(scorePage(c, ctx));
+  });
+
+  it("質問の語が見出しになっている断片を優先する", () => {
+    const chunks = [{ ord: 0, text: "冒頭" }, { ord: 1, text: `申込資格は後で説明します。${"あ".repeat(80)}` }, { ord: 2, text: "4. 申込資格\n県内に住んでいる方" }];
+    expect(selectExcerpts(chunks, ["申込資格"], 40).join("\n")).toContain("県内に住んでいる方");
   });
 
   it("後ろにある関係箇所を選び、飛ばした所に印を入れる", () => {
