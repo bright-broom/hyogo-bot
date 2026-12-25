@@ -99,6 +99,18 @@ function seedStatement(db: D1Like, sources: Source[]): D1Statement | null {
     .bind(JSON.stringify(seeds));
 }
 
+/**
+ * ページ数の少ない情報源を、確認の列の先頭に戻す（1 日 1 回呼ぶ）。
+ * 旅券事務所の休業や受付停止のお知らせなどは、県庁サイト全体を 1 周する数日を待つと間に合わないため。
+ */
+export async function prioritizeSmallSources(db: D1Like, sources: Source[]): Promise<void> {
+  const ids = sources.filter((s) => s.enabled && s.semantic).map((s) => s.id);
+  await db
+    .prepare("UPDATE crawl_state SET checked_at = 1 WHERE checked_at > 1 AND source_id IN (SELECT value FROM json_each(?1))")
+    .bind(JSON.stringify(ids))
+    .run();
+}
+
 function toIndexPage(url: string, source: Source, page: ExtractedPage, rest: Pick<IndexPage, "contentHash" | "vector" | "etag" | "lastModified">): IndexPage {
   const { title, breadcrumb, updatedAt, contact, kind, text } = page;
   return {

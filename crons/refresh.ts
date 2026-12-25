@@ -3,17 +3,21 @@
 import { defineScheduled } from "void";
 import { parseRegistry } from "../crawler/registry";
 import { errorSummary, log } from "../lib/chat/log";
-import { refreshBatch } from "../lib/rag/refresh";
+import { prioritizeSmallSources, refreshBatch } from "../lib/rag/refresh";
 import type { D1Like, EmbedderLike, VectorizeLike } from "../lib/rag/store";
 import registry from "../sources/registry.json";
 
 export const cron = "* * * * *";
 
-export default defineScheduled(async (_controller, env) => {
+export default defineScheduled(async (controller, env) => {
   const e = env as unknown as { DB?: D1Like; VECTORIZE?: VectorizeLike; AI?: EmbedderLike };
   if (!e.DB) return;
   try {
-    const stats = await refreshBatch({ db: e.DB, vectorize: e.VECTORIZE, ai: e.AI }, parseRegistry(registry));
+    const sources = parseRegistry(registry);
+    const at = new Date(controller.scheduledTime);
+    // 毎日 3 時（日本時間）
+    if (at.getUTCHours() === 18 && at.getUTCMinutes() === 0) await prioritizeSmallSources(e.DB, sources);
+    const stats = await refreshBatch({ db: e.DB, vectorize: e.VECTORIZE, ai: e.AI }, sources);
     log.info("refresh.completed", stats);
     if (stats.unreadable) log.error("refresh.unreadable", { count: stats.unreadable });
   } catch (err) {

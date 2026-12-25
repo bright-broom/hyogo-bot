@@ -40,10 +40,13 @@
         "https://www.hyogo-passport.jp/main/n_madoguchi.html",
         "https://www.hyogo-passport.jp/main/sinsei_guide.html",
         "https://www.hyogo-passport.jp/main/g_hajimete.html",
-        "https://www.hyogo-passport.jp/main/g_yukopass.html"
+        "https://www.hyogo-passport.jp/main/g_yukopass.html",
+        "https://www.hyogo-passport.jp/important/",
+        "https://www.hyogo-passport.jp/release/",
+        "https://www.hyogo-passport.jp/qanda/"
       ],
       "maxPages": 300,
-      "include": ["^/main/", "^/important/", "^/release/"],
+      "include": ["^/main/", "^/important/", "^/release/", "^/qanda/"],
       "exclude": ["\\.(pdf|docx?|xlsx?|zip|jpe?g|png|gif)$"],
       "extractor": "hyogo-passport",
       "intervalMs": 1000,

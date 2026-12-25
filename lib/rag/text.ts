@@ -52,7 +52,7 @@ const SYNONYMS: readonly (readonly [RegExp, readonly string[]])[] = [
   [/車検|車の税|自動車の税/, ["自動車税"]],
   [/パスポート/, ["旅券"]],
   [/(パスポート|旅券).*(更新|切り?替)/, ["有効なパスポート", "切替"]],
-  [/どこ|場所|窓口/, ["窓口", "所在地"]],
+  [/どこ|場所|窓口|住所|所在地/, ["窓口", "所在地"]],
   [/高校/, ["高等学校"]],
   [/入試|受験/, ["入学者選抜"]],
   [/授業料|学費/, ["就学支援金", "奨学給付金"]],
@@ -61,6 +61,8 @@ const SYNONYMS: readonly (readonly [RegExp, readonly string[]])[] = [
   [/県庁/, ["兵庫県ホームページの概要", "代表"]],
   [/人口/, ["推計人口"]],
   [/時給/, ["最低賃金"]],
+  // 「円」は検索では使われず（1 文字のため）、金額の載った断片を選ぶのに効く
+  [/いくら|料金|手数料|費用|金額/, ["手数料", "円"]],
 ];
 
 // 送り仮名を挟む語（子育て支援・引っ越し・申し込み）。助詞の「の・は・を…」でつながるものは含めない
@@ -82,6 +84,11 @@ export function keywords(question: string): string[] {
   const specific = [...words].filter((w) => !STOP.has(w) && !TOO_COMMON.has(w));
   const list = specific.length ? specific : [...words].filter((w) => !STOP.has(w));
   return list.slice(0, MAX_KEYWORDS);
+}
+
+/** 場所や連絡先を聞いている質問か（「住所変更」のような手続きの質問は除く） */
+export function asksLocation(question: string): boolean {
+  return /どこ|場所|窓口|所在地|住所(?!を?変|の変|が変|変更|地)|電話番号|連絡先/.test(normalize(question));
 }
 
 /** 質問の言葉に対応する、公式ページ側の言葉 */

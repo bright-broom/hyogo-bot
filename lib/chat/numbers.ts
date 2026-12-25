@@ -1,7 +1,8 @@
 // 回答に出てくる番地・電話番号・金額を、モデルに渡した資料と照合する。
 // モデルは資料が正しくても数字を書き間違えることがある（「1-2-316」を「1-12-316」と書いた例がある）。
 // - 資料にある数字: そのまま出す
-// - 番地で、直前の地名が同じで 1 文字違いの番地が資料に 1 つだけある: 書き間違いとみなし、資料の番地に直す
+// - 番地で、直前の地名が同じ番地が資料に 1 つだけある: 書き間違いとみなし、資料の番地に直す
+//   （地名が 4 文字以上同じなら番地の違い方は問わない。2〜3 文字だけ同じなら 1 文字違いに限る）
 // - それ以外: 誤った番号に電話したり、別の場所へ行ったりするのを防ぐため、数字を出さずに確認を促す
 import type { TextTransform } from "./transform";
 
@@ -53,9 +54,15 @@ function isOneEdit(a: string, b: string): boolean {
   return a.length > b.length ? skip(a, b) : skip(b, a);
 }
 
-/** 直前の地名を比べる文字数 */
-const CONTEXT = 2;
-const contextOf = (before: string) => before.replace(/[\s*「『（(]/g, "").slice(-CONTEXT);
+/** 番地の直前にある地名（漢字・かなの並び。最大 10 文字） */
+const placeBefore = (before: string) => before.replace(/[\s*]/g, "").match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々ヶ]{1,10}$/u)?.[0] ?? "";
+
+/** 末尾から何文字同じか */
+function commonSuffix(a: string, b: string): number {
+  let n = 0;
+  while (n < Math.min(a.length, b.length) && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
+  return n;
+}
 
 export type NumberCheck = { corrected: number; withheld: number };
 
@@ -64,12 +71,12 @@ export type NumberCheck = { corrected: number; withheld: number };
  * @param stats 直した数・伏せた数を数える（ログ用）
  */
 export function createNumberCheck(known: string, stats: NumberCheck = { corrected: 0, withheld: 0 }): TextTransform {
-  const codes: { key: string; text: string; context: string }[] = [];
+  const codes: { key: string; text: string; place: string }[] = [];
   const amounts = new Set<number>();
   // 「078（222）8700」の形も拾えるよう、かっこを区切りにそろえておく
   const source = known.replace(/([0-9０-９])[（(]([0-9０-９]+)[）)](?=[0-9０-９])/g, "$1-$2-");
   for (const m of source.matchAll(TOKEN)) {
-    if (m[1]) codes.push({ key: codeKey(m[1]), text: m[1].replace(/[ 　]/g, ""), context: contextOf(source.slice(Math.max(0, m.index - 12), m.index)) });
+    if (m[1]) codes.push({ key: codeKey(m[1]), text: m[1].replace(/[ 　]/g, ""), place: placeBefore(source.slice(Math.max(0, m.index - 12), m.index)) });
     else amounts.add(yenValue(m[2]));
   }
   // 「2丁目1-2」を「1-2」とだけ書くことがあるので、区切りの位置で一部が一致すれば資料にあるとみなす
@@ -78,10 +85,15 @@ export function createNumberCheck(known: string, stats: NumberCheck = { correcte
   const checkCode = (token: string, before: string): string => {
     const key = codeKey(token);
     if (!isChecked(token, before) || isKnown(key)) return token;
-    const context = contextOf(before);
+    const place = placeBefore(before);
     // 電話番号は 1 文字違いの別の窓口が多いので、直さずに伏せる
     const isPhone = /^0\d*-\d+-\d+$/.test(key);
-    const near = isPhone || context.length < CONTEXT ? [] : codes.filter((c) => c.context === context && isOneEdit(c.key, key));
+    const near = isPhone
+      ? []
+      : codes.filter((c) => {
+          const same = commonSuffix(c.place, place);
+          return same >= 4 || (same >= 2 && isOneEdit(c.key, key));
+        });
     if (new Set(near.map((c) => c.key)).size === 1) {
       stats.corrected++;
       return near[0].text;
