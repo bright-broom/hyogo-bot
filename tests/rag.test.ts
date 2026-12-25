@@ -5,9 +5,9 @@ import { formatSources, searchSources } from "@/lib/rag/search";
 import { placesIn } from "@/lib/rag/places";
 import { reiwaFiscalYear, scorePage, selectExcerpts } from "@/lib/rag/rank";
 import { type D1Like, type IndexPage, type VectorizeLike, chunkId, ingestPages, requestRecheck } from "@/lib/rag/store";
-import { refreshBatch } from "@/lib/rag/refresh";
+import { prioritizeSmallSources, refreshBatch } from "@/lib/rag/refresh";
 import { parseRegistry } from "@/crawler/registry";
-import { chunkText, ftsQuery, keywords, searchQuestion, synonyms, toBigramText } from "@/lib/rag/text";
+import { asksLocation, chunkText, ftsQuery, keywords, searchQuestion, synonyms, toBigramText } from "@/lib/rag/text";
 import { fakeD1 } from "./helpers/d1";
 
 const TODAY = { today: "2026-12-25" };
@@ -259,6 +259,13 @@ describe("refresh", () => {
     expect(calls).toEqual([seed, "https://www.hyogo-passport.jp/main/child.html"]);
   });
 
+  it("ページ数の少ない情報源だけを、確認の列の先頭に戻す", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [page(`${base}/a.html`, "a", LONG), page("https://www.hyogo-passport.jp/main/x.html", "x", LONG, { sourceId: "hyogo-passport" })], T0);
+    await prioritizeSmallSources(db, registry);
+    expect(await rows(db, "SELECT url FROM crawl_state WHERE checked_at = 1")).toEqual([{ url: "https://www.hyogo-passport.jp/main/x.html" }]);
+  });
+
   it("回答に使ったページは次に確認させる（1 日以内に確認したものは除く）", async () => {
     const db = fakeD1();
     await ingestPages({ db }, [page(`${base}/old.html`, "a", LONG)], T0);
@@ -308,6 +315,14 @@ describe("rank", () => {
     expect(places).toEqual(["尼崎"]);
     expect(placesIn("丹波篠山市の窓口")).toEqual(["丹波篠山"]);
     expect(scorePage({ ...c, matched: "尼崎出張所" }, { ...ctx, places })).toBeGreaterThan(scorePage({ ...c, matched: "申請のご案内" }, { ...ctx, places }));
+  });
+
+  it("場所を聞く質問では、所在地が載っているページを上げる", () => {
+    const where = { ...ctx, question: "申請窓口の住所は？" };
+    const withAddress = { ...c, matched: "架空市本町1丁目2番3号" };
+    expect(scorePage(withAddress, where)).toBeGreaterThan(scorePage({ ...c, matched: "申請できる方" }, where));
+    expect(asksLocation("自動車税の住所変更の手続きは？")).toBe(false);
+    expect(asksLocation("引っ越して住所が変わったら？")).toBe(false);
   });
 
   it("一覧ページ・長く更新されていないページを下げる", () => {

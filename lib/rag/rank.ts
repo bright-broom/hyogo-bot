@@ -1,5 +1,5 @@
 // 検索で見つかったページの並べ替えと、資料として渡す本文の選び方（純粋関数）
-import { normalize } from "./text";
+import { asksLocation, normalize } from "./text";
 
 /** 日本の年度（4 月始まり）を令和の年数で返す */
 export function reiwaFiscalYear(day: string): number {
@@ -23,6 +23,9 @@ function coverage(text: string, words: readonly string[]): number {
   return words.filter((w) => t.includes(w)).length / words.length;
 }
 
+/** 住所らしい表記（normalize 済みの文章用）。番地まであるもの、または郵便番号 */
+const HAS_ADDRESS = /〒\s*\d{3}|\d丁目|[市区町村][^\s、。|]{1,12}\d+(?:番|-\d)/;
+
 export type Candidate = {
   title: string;
   breadcrumb: string;
@@ -39,6 +42,7 @@ export type Candidate = {
  * - 質問の語をどれだけ含むか（とくにページ名に含むか）
  * - ページ名の年度が過ぎている（「令和7年度〇〇の募集」など）・何年も更新されていないなら下げる
  * - 質問に地名があるのに、その地名が出てこないページを下げる（「尼崎で申請できる場所」に、場所の載っていないページを返さない）
+ * - 場所を聞く質問では、所在地が載っているページを上げ、載っていないページを下げる
  * - 分類の一覧ページは中身が薄いので下げる
  */
 export function scorePage(c: Candidate, ctx: { question: string; words: readonly string[]; places: readonly string[]; today: string }): number {
@@ -48,6 +52,7 @@ export function scorePage(c: Candidate, ctx: { question: string; words: readonly
   if (ctx.places.length) score *= 0.4 + 0.6 * coverage(text, ctx.places);
   // パンくずの末尾は、ページ名より具体的なことがある（「旅券事務所」に対して「旅券事務所（申請窓口）」）
   score *= 1 + coverage(`${c.title}\n${c.breadcrumb.split(" > ").at(-1)}`, ctx.words);
+  if (asksLocation(ctx.question)) score *= HAS_ADDRESS.test(normalize(text)) ? 1.5 : 0.7;
   if (c.kind === "listing") score *= 0.75;
 
   const years = eraYears(c.title);

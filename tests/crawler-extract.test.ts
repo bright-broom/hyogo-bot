@@ -124,6 +124,24 @@ describe("extractHyogoPref", () => {
     expect(p.text).toBe("【重要なお知らせ】架空の理由でオンライン申請を停止しています。\n架空の住所です。");
   });
 
+  it("旅券事務所: お知らせの記事は、題名とリリース日を取り出し、ほかの記事の一覧は含めない", () => {
+    const p = extractHyogoPassport(
+      `<div class="pico_breadcrumbs">トップページ &gt; 重要なお知らせ</div>
+       <div class="item"><div class="itemHead"><span class="itemTitle">架空の休業について</span></div><div class="itemInfo">リリース日 2026-11-16</div><div class="itemBody"><p>架空の期間は窓口を休みます。</p></div></div>
+       <div class="item release_other"><div class="itemHead"><span class="itemTitle">そのほかのお知らせ</span></div></div>`,
+      "https://www.hyogo-passport.jp/important/1.html",
+    )!;
+    expect(p).toMatchObject({ title: "架空の休業について", updatedAt: "2026-11-16", text: "架空の期間は窓口を休みます。" });
+  });
+
+  it("旅券事務所: Q&A は、パンくずの末尾をページ名にする", () => {
+    const p = extractHyogoPassport(
+      `<div class="pico_breadcrumbs">トップページ &gt; Ｑ＆Ａ &gt; 架空の質問</div><div id="faq_box"><div class="faq_question">できますか？</div><div class="faq_answer">できます。</div></div>`,
+      "https://www.hyogo-passport.jp/qanda/x.html",
+    )!;
+    expect(p).toMatchObject({ title: "架空の質問", text: "できますか？\nできます。" });
+  });
+
   it("県警: 見出しをページ名にし、案内用のメニューは除く", () => {
     const p = extractHyogoPolice(`<ol id="breadcrumb"><li>ホーム</li>\n<li>免許・交通</li></ol><main><nav>メニュー</nav><h2>更新手続き</h2><p>架空の案内です。</p></main>`, "https://x/")!;
     expect(p).toMatchObject({ title: "更新手続き", breadcrumb: ["兵庫県警察", "免許・交通"], text: "架空の案内です。" });

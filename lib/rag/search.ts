@@ -20,7 +20,7 @@ type PageRow = { url: string; title: string; breadcrumb: string; updated_at: str
 
 const RRF_K = 60;
 /** 資料ごとの本文の長さ（上位ほど長く）。合計がそのまま毎回の入力トークンになる */
-const EXCERPT_CHARS = [2000, 1000, 700, 500];
+const EXCERPT_CHARS = [2000, 1200, 1000, 800];
 /** 1 ページから読む断片の上限（長大なページで D1 の読み取り量が増えすぎないように） */
 const MAX_CHUNKS_PER_PAGE = 40;
 
