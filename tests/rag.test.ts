@@ -240,6 +240,24 @@ describe("refresh", () => {
     expect(await rows(db, "SELECT url, checked_at FROM crawl_state")).toEqual([{ url: "https://www.hyogo-passport.jp/main/x.html", checked_at: now + 1 }]);
   });
 
+  it("起点とページ数の少ない情報源は、先にたまっていた未確認の URL より先に取りに行く", async () => {
+    const db = fakeD1();
+    const seed = "https://www.hyogo-passport.jp/main/x.html";
+    const insert = (url: string, id: string) => db.prepare("INSERT INTO crawl_state (url, source_id, checked_at) VALUES (?1, ?2, 0)").bind(url, id).run();
+    for (let i = 0; i < 20; i++) await insert(`${base}/new${i}.html`, "hyogo-pref");
+    await insert(seed, "hyogo-passport"); // 以前の版で最後尾に入った起点も、先頭に繰り上げる
+    const calls: string[] = [];
+    const get = async (url: string) => {
+      calls.push(url);
+      const body = `<div class="pico_body"><h1>t</h1>${LONG}<a href="/main/child.html">子</a></div>`;
+      return { status: "ok" as const, etag: null, lastModified: null, html: body };
+    };
+    const both = [...sources, { ...registry[1], seeds: [seed] }];
+    await refreshBatch({ db, get }, both, { now, maxParse: 1 });
+    await refreshBatch({ db, get }, both, { now: now + 1, maxParse: 1 });
+    expect(calls).toEqual([seed, "https://www.hyogo-passport.jp/main/child.html"]);
+  });
+
   it("回答に使ったページは次に確認させる（1 日以内に確認したものは除く）", async () => {
     const db = fakeD1();
     await ingestPages({ db }, [page(`${base}/old.html`, "a", LONG)], T0);

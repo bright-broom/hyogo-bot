@@ -36,6 +36,6 @@ CREATE TABLE IF NOT EXISTS crawl_state (
   etag TEXT,
   last_modified TEXT,
   content_hash TEXT,
-  checked_at INTEGER NOT NULL DEFAULT 0   -- 最後に確認した時刻（UNIX ミリ秒）。0 = 未確認（新しく見つけた URL）
+  checked_at INTEGER NOT NULL DEFAULT 0   -- 最後に確認した時刻（UNIX ミリ秒）。0 以下 = 未確認（-1 は先に取りに行く URL）
 );
 CREATE INDEX IF NOT EXISTS crawl_state_checked ON crawl_state(checked_at);
