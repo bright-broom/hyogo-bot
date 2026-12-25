@@ -1,36 +1,15 @@
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { systemPrompt } from "@/lib/chat/prompts";
 import { formatSources, searchSources } from "@/lib/rag/search";
-import { type D1Like, type D1Statement, type IndexPage, type VectorizeLike, chunkId, ingestPages } from "@/lib/rag/store";
+import { reiwaFiscalYear, scorePage, selectExcerpts } from "@/lib/rag/rank";
+import { type D1Like, type IndexPage, type VectorizeLike, chunkId, ingestPages, requestRecheck } from "@/lib/rag/store";
 import { refreshBatch } from "@/lib/rag/refresh";
 import { parseRegistry } from "@/crawler/registry";
-import { chunkText, ftsQuery, keywords, toBigramText } from "@/lib/rag/text";
+import { chunkText, ftsQuery, keywords, searchQuestion, synonyms, toBigramText } from "@/lib/rag/text";
+import { fakeD1 } from "./helpers/d1";
 
-// node:sqlite で D1 の最小限の API を真似る（スキーマは db/schema.sql をそのまま使う）
-function fakeD1(): D1Like {
-  const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync("db/schema.sql", "utf8"));
-  const stmt = (sql: string, values: unknown[] = []): D1Statement => ({
-    bind: (...v: unknown[]) => stmt(sql, v),
-    all: async <T,>() => ({ results: db.prepare(sql).all(...(values as never[])) as T[] }),
-    run: async () => db.prepare(sql).run(...(values as never[])),
-  });
-  return {
-    prepare: (sql) => stmt(sql),
-    batch: async (list) => {
-      db.exec("BEGIN");
-      try {
-        for (const s of list) await s.run();
-        db.exec("COMMIT");
-      } catch (e) {
-        db.exec("ROLLBACK");
-        throw e;
-      }
-    },
-  };
-}
+const TODAY = { today: "2026-12-25" };
 
 // 文字の出現数だけの単純な「埋め込み」と、内積で並べる Vectorize の代わり
 const fakeAi = { run: async (_m: string, input: Record<string, unknown>) => ({ data: (input.text as string[]).map(vec) }) };
@@ -85,7 +64,7 @@ describe("text", () => {
 
   it("質問から検索語を取り出し、FTS の式にする", () => {
     expect(keywords("パスポートの申請はどこでできますか？")).toEqual(["パスポート", "申請"]);
-    expect(ftsQuery("パスポートの申請")).toBe('"パス スポ ポー ート" OR "申請"');
+    expect(ftsQuery("パスポートの申請")).toBe('"パス スポ ポー ート" OR "申請" OR "旅券"');
     expect(ftsQuery("こんにちは")).toBeNull();
     // 利用者が入れた引用符や演算子は語として扱われ、式を壊さない
     expect(ftsQuery('"申請" OR x')).toBe('"申請" OR "or"');
@@ -104,7 +83,7 @@ describe("store + search", () => {
       page("https://x/passport", "パスポートの申請", "旅券事務所で申請します。必要書類は一般旅券発給申請書です。"),
       page("https://x/kids", "児童手当", "児童手当はお住まいの市町で申請します。"),
     ]);
-    const found = await searchSources({ db }, "パスポートを申請したい");
+    const found = await searchSources({ db }, "パスポートを申請したい", TODAY);
     expect(found[0].url).toBe("https://x/passport");
     expect(found[0].contact?.tel).toBe("078-000-0000");
     const text = formatSources(found);
@@ -117,8 +96,8 @@ describe("store + search", () => {
     const db = fakeD1();
     await ingestPages({ db }, [page("https://x/a", "古い題", "旧制度の説明です。")]);
     await ingestPages({ db }, [page("https://x/a", "新しい題", "新制度の説明です。")]);
-    expect(await searchSources({ db }, "旧制度")).toEqual([]);
-    expect((await searchSources({ db }, "新制度"))[0].title).toBe("新しい題");
+    expect(await searchSources({ db }, "旧制度", TODAY)).toEqual([]);
+    expect((await searchSources({ db }, "新制度", TODAY))[0].title).toBe("新しい題");
     const { results } = await db.prepare("SELECT count(*) AS n FROM chunks").all<{ n: number }>();
     expect(results[0].n).toBe(1);
     expect(await chunkId("https://x/a", 0)).toBe(await chunkId("https://x/a", 0));
@@ -128,7 +107,7 @@ describe("store + search", () => {
     const db = fakeD1();
     const vectorize = fakeVectorize();
     await ingestPages({ db, vectorize, ai: fakeAi }, [page("https://x/v", "ああああ", "ああああああ")]);
-    const found = await searchSources({ db, vectorize, ai: fakeAi }, "ああああ", { minVectorScore: 0 });
+    const found = await searchSources({ db, vectorize, ai: fakeAi }, "ああああ", { ...TODAY, minVectorScore: 0 });
     expect(found.map((s) => s.url)).toEqual(["https://x/v"]);
     await ingestPages({ db, vectorize, ai: fakeAi }, [page("https://x/v", "ああああ", "ああああああ", { vector: false })]);
     expect((await vectorize.query(vec("ああ"), { topK: 5 })).matches).toEqual([]);
@@ -145,15 +124,20 @@ describe("prompt", () => {
 });
 
 describe("refresh", () => {
-  const [source] = parseRegistry(JSON.parse(readFileSync("sources/registry.json", "utf8")));
+  // 起点（seeds）は別のテストで見るので外しておく
+  const registry = parseRegistry(JSON.parse(readFileSync("sources/registry.json", "utf8")));
+  const sources = [{ ...registry[0], seeds: [] }];
+  const base = "https://web.pref.hyogo.lg.jp";
+  const T0 = "2026-12-01T00:00:00.000Z";
+  const now = Date.parse("2026-12-08T00:00:00Z");
+  const LONG = "十分な長さの本文をここに書いておきます。検索の対象になるだけの、架空の長い説明文です。";
   const html = (title: string, body: string, links = "") => `<html><head><meta name="page_id" content="1"></head><body>
-<div id="tmp_pankuzu"><p><a href="/index.html">ホーム</a> &gt; ${title}</p></div><p id="tmp_update">更新日：2026年12月1日</p>
+<div id="tmp_pankuzu"><p><a href="#">ホーム</a> &gt; ${title}</p></div><p id="tmp_update">更新日：2026年12月1日</p>
 <div id="tmp_contents"><div id="title"><h1>${title}</h1></div><p>${body}</p>${links}</div></body></html>`;
   const rows = async (db: D1Like, sql: string) => (await db.prepare(sql).all<Record<string, unknown>>()).results;
 
   it("304 は確認時刻だけ更新、変わったページは入れ替え、消えたページは削除し、新しいリンクを未確認で登録する", async () => {
     const db = fakeD1();
-    const base = "https://web.pref.hyogo.lg.jp";
     await ingestPages({ db }, [
       page(`${base}/same.html`, "同じ", "変わらない本文です。十分な長さの本文をここに書いておきます。", { etag: '"1"' }),
       page(`${base}/changed.html`, "古い題", "古い本文です。十分な長さの本文をここに書いておきます。"),
@@ -170,12 +154,12 @@ describe("refresh", () => {
           return { status: "ok", etag: '"2"', lastModified: null, html: html("新しい題", "新しい本文です。お知らせを更新しました。十分な長さの本文をここに書いておきます。", '<a href="/new/page.html">新しいページ</a>') };
         },
       },
-      source,
+      sources,
       { now: Date.parse("2026-12-08T00:00:00Z") },
     );
     expect(calls).toHaveLength(3);
     expect(stats).toMatchObject({ checked: 3, unchanged: 1, updated: 1, removed: 1, errors: 0 });
-    expect((await searchSources({ db }, "更新"))[0].title).toBe("新しい題");
+    expect((await searchSources({ db }, "更新", TODAY))[0].title).toBe("新しい題");
     expect(await rows(db, `SELECT url FROM pages WHERE url = '${base}/gone.html'`)).toEqual([]);
     expect(await rows(db, `SELECT checked_at FROM crawl_state WHERE url = '${base}/new/page.html'`)).toEqual([{ checked_at: 0 }]);
     expect(await rows(db, `SELECT etag FROM crawl_state WHERE url = '${base}/changed.html'`)).toEqual([{ etag: '"2"' }]);
@@ -186,9 +170,130 @@ describe("refresh", () => {
     await ingestPages({ db }, ["a", "b", "c"].map((n) => page(`https://web.pref.hyogo.lg.jp/${n}.html`, n, `本文${n}`)));
     const stats = await refreshBatch(
       { db, get: async () => ({ status: "ok", etag: null, lastModified: null, html: html("t", "十分な長さの本文をここに書いておきます。更新があった本文です。") }) },
-      source,
+      sources,
       { maxParse: 2 },
     );
     expect(stats.checked).toBe(2);
+  });
+
+  it("未確認の URL がたまっていても、確認が古いページを毎回混ぜて取り直す", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [page(`${base}/known.html`, "既存", LONG)], T0);
+    for (let i = 0; i < 20; i++) await db.prepare("INSERT INTO crawl_state (url, source_id, checked_at) VALUES (?1, 'hyogo-pref', 0)").bind(`${base}/new${i}.html`).run();
+    const calls: string[] = [];
+    await refreshBatch({ db, get: async (url) => (calls.push(url), { status: "ok", etag: null, lastModified: null, html: html("t", LONG) }) }, sources, { now });
+    expect(calls).toHaveLength(2);
+    expect(calls).toContain(`${base}/known.html`);
+  });
+
+  it("取り出し方の版が古いページは、条件付き取得を使わずに取り直す", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [page(`${base}/a.html`, "a", LONG, { etag: '"1"', contentHash: "旧" })], T0);
+    const conds: unknown[] = [];
+    const get = async (_: string, cond: unknown) => (conds.push(cond), { status: "ok" as const, etag: '"2"', lastModified: null, html: html("a", LONG) });
+    await refreshBatch({ db, get }, sources, { now });
+    await refreshBatch({ db, get }, sources, { now: now + 1 });
+    expect(conds).toEqual([{}, { etag: '"2"', lastModified: null }]);
+  });
+
+  it("電話番号だけの変更も反映する", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [page(`${base}/a.html`, "a", LONG)], T0);
+    const get = (tel: string) => async () => ({ status: "ok" as const, etag: null, lastModified: null, html: html("a", LONG) + `<div id="tmp_inquiry_cnt"><p>テスト課</p><p>電話番号：${tel}</p></div>` });
+    await refreshBatch({ db, get: get("078-111-1111") }, sources, { now });
+    const stats = await refreshBatch({ db, get: get("078-222-2222") }, sources, { now: now + 1 });
+    expect(stats.updated).toBe(1);
+    expect((await searchSources({ db }, "検索の対象", TODAY))[0].contact?.tel).toBe("078-222-2222");
+  });
+
+  it("対象外の URL は取りに行かずに消し、転送・中身が空のページは検索結果から外す。読めないページは前の内容を残す", async () => {
+    const db = fakeD1();
+    const urls = ["list.html?p=1", "moved.html", "empty.html", "redesigned.html"].map((p) => `${base}/${p}`);
+    await ingestPages({ db }, urls.map((u) => page(u, u, LONG)), T0);
+    const calls: string[] = [];
+    const stats = await refreshBatch(
+      {
+        db,
+        get: async (url) => {
+          calls.push(url);
+          if (url.endsWith("moved.html")) return { status: "moved", url: `${base}/dest.html` };
+          return { status: "ok", etag: null, lastModified: null, html: url.endsWith("empty.html") ? html("空", "") : "<main>新しい作り</main>" };
+        },
+      },
+      sources,
+      { now, maxParse: 9 },
+    );
+    expect(calls).toHaveLength(3);
+    expect(stats).toMatchObject({ removed: 3, unreadable: 1 });
+    expect(await rows(db, "SELECT url FROM pages")).toEqual([{ url: `${base}/redesigned.html` }]);
+    expect(await rows(db, "SELECT url FROM crawl_state WHERE url LIKE '%/dest.html' AND checked_at = 0")).toHaveLength(1);
+    // 中身が空のページは URL を覚えておき、転送・対象外の URL は忘れる
+    expect(await rows(db, "SELECT url FROM crawl_state WHERE checked_at > 0 ORDER BY url")).toEqual([{ url: `${base}/empty.html` }, { url: `${base}/redesigned.html` }]);
+  });
+
+  it("台帳の起点を登録し、起点が 404 でも何度も取りに行かない", async () => {
+    const db = fakeD1();
+    const only = [{ ...registry[1], seeds: ["https://www.hyogo-passport.jp/main/x.html"] }];
+    const get = async () => ({ status: "skipped" as const, reason: "HTTP 404" });
+    expect((await refreshBatch({ db, get }, only, { now })).checked).toBe(1);
+    await refreshBatch({ db, get }, only, { now: now + 1 });
+    expect(await rows(db, "SELECT url, checked_at FROM crawl_state")).toEqual([{ url: "https://www.hyogo-passport.jp/main/x.html", checked_at: now + 1 }]);
+  });
+
+  it("回答に使ったページは次に確認させる（1 日以内に確認したものは除く）", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [page(`${base}/old.html`, "a", LONG)], T0);
+    await ingestPages({ db }, [page(`${base}/recent.html`, "b", LONG)], new Date(now - 1000).toISOString());
+    await requestRecheck(db, [`${base}/old.html`, `${base}/recent.html`], now);
+    expect(await rows(db, "SELECT url FROM crawl_state WHERE checked_at = 1")).toEqual([{ url: `${base}/old.html` }]);
+  });
+});
+
+describe("質問の読み取り", () => {
+  it("送り仮名を挟む語をまとめ、どのページにもある「兵庫県」は使わない", () => {
+    expect(keywords("兵庫県で使える子育て支援は？")).toContain("子育て支援");
+    expect(keywords("兵庫県の最低賃金は？")).toEqual(["最低賃金"]);
+    expect(keywords("兵庫県とは")).toEqual(["兵庫県"]);
+  });
+
+  it("話し言葉を公式ページの言葉でも探す", () => {
+    expect(synonyms("引っ越しの手続き")).toContain("転入");
+    expect(synonyms("こんにちは")).toEqual([]);
+  });
+
+  it("最後の質問だけで語が足りるなら前の質問を混ぜず、足りなければ足す", () => {
+    expect(searchQuestion(["自動車税の納期限は？", "県営住宅の募集時期は？"])).toBe("県営住宅の募集時期は？");
+    expect(searchQuestion(["パスポートの申請窓口は？", "姫路にもある？"])).toBe("姫路にもある？\nパスポートの申請窓口は？");
+  });
+});
+
+describe("rank", () => {
+  const ctx = { question: "不妊治療の助成", words: ["不妊治療", "助成"], today: "2026-12-25" };
+  const c = { title: "", breadcrumb: "", updatedAt: "2026-04-01", kind: "article", matched: "", base: 1 };
+
+  it("年度は 4 月始まり", () => {
+    expect(reiwaFiscalYear("2026-12-25")).toBe(8);
+    expect(reiwaFiscalYear("2027-03-31")).toBe(8);
+    expect(reiwaFiscalYear("2027-04-01")).toBe(9);
+  });
+
+  it("終わった年度のページを下げる。その年度を聞かれたときは下げない", () => {
+    const last = { ...c, title: "令和7年度不妊治療助成" };
+    const current = { ...c, title: "令和8年度不妊治療助成" };
+    expect(scorePage(last, ctx)).toBeLessThan(scorePage(current, ctx));
+    expect(scorePage(last, { ...ctx, question: "令和7年度の不妊治療の助成" })).toBe(scorePage(current, ctx));
+  });
+
+  it("一覧ページ・長く更新されていないページを下げる", () => {
+    expect(scorePage({ ...c, kind: "listing" }, ctx)).toBeLessThan(scorePage(c, ctx));
+    expect(scorePage({ ...c, updatedAt: "2019-04-01" }, ctx)).toBeLessThan(scorePage(c, ctx));
+  });
+
+  it("後ろにある関係箇所を選び、飛ばした所に印を入れる", () => {
+    const chunks = [0, 1, 2, 3, 4].map((ord) => ({ ord, text: ord === 3 ? "姫路の窓口は架空町1番地" : `${ord}`.repeat(300) }));
+    const got = selectExcerpts(chunks, ["姫路"], 400);
+    expect(got[0]).toBe("0".repeat(200));
+    expect(got.slice(1, 3)).toEqual(["（中略）", "姫路の窓口は架空町1番地"]);
+    expect(got.join("").replace(/（中略）/g, "").length).toBeLessThanOrEqual(400);
   });
 });

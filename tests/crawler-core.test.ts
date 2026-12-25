@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createFetcher, USER_AGENT } from "@/crawler/fetcher";
-import { sha256, toRecord } from "@/crawler/record";
+import { contentHashOf, isCurrentHash, toRecord } from "@/crawler/record";
 import { parseRegistry } from "@/crawler/registry";
 import { filterUrls, isSitemapIndex, normalizeUrl, parseSitemapLocs } from "@/crawler/sitemap";
-import { normalizeText, parseJapaneseDate } from "@/crawler/text";
+import { parseHtml } from "@/crawler/html";
+import { normalizeText, parseJapaneseDate, toPlainText } from "@/crawler/text";
 
 const source = {
   baseUrl: "https://web.pref.hyogo.lg.jp/",
@@ -71,6 +72,20 @@ describe("text", () => {
     expect(parseJapaneseDate("更新日：未定")).toBeNull();
   });
 
+  it("表は 1 行を 1 行の文字列にし、縦に結合したセルは下の行にも入れる", () => {
+    const t = (html: string) => toPlainText(parseHtml(html));
+    expect(t(`<table><tr><th>業種</th><th>時間額</th></tr><tr><td>甲</td><td rowspan="2">1,206円</td></tr><tr><td><p>乙</p><p>丙</p></td></tr><tr><td>丁</td><td>900円</td></tr></table>`)).toBe(
+      "業種 | 時間額\n甲 | 1,206円\n乙 丙 | 1,206円\n丁 | 900円",
+    );
+    // 長文のセルがある表はレイアウト用とみなし、段落のまま読む
+    expect(t(`<table><tr><td><p>${"あ".repeat(150)}</p><p>${"い".repeat(150)}</p></td></tr></table>`)).toContain("あ\nい");
+  });
+
+  it("ほかのサイトへのリンクには URL を添える（PDF・同じサイトは除く）", () => {
+    const root = parseHtml(`<p><a href="https://b.example/x">申請はこちら</a>と<a href="https://a.example/y">同じ</a>と<a href="https://b.example/z.pdf">PDF</a></p>`);
+    expect(toPlainText(root, { baseUrl: "https://a.example/" })).toBe("申請はこちら https://b.example/x と同じとPDF");
+  });
+
   it("空白をまとめ、空行を除く", () => {
     expect(normalizeText("  a　 b \n\n\n c\t\n")).toBe("a b\nc");
   });
@@ -121,6 +136,14 @@ describe("fetcher", () => {
     expect((await get("u")).status).toBe("ok");
   });
 
+  it("別の URL に転送されたら moved（http → https だけなら同じページ）", async () => {
+    const to = (url: string) => Object.defineProperties(html("<p>x</p>"), { redirected: { value: true }, url: { value: url } });
+    const queue = [to("https://a/new.html"), to("https://a/old.html")];
+    const get = createFetcher({ intervalMs: 0, sleep: async () => {}, fetchImpl: async () => queue.shift()! });
+    expect(await get("https://a/old.html")).toEqual({ status: "moved", url: "https://a/new.html" });
+    expect((await get("http://a/old.html")).status).toBe("ok");
+  });
+
   it("通信エラーが 2 回続いたら error", async () => {
     const get = createFetcher({ intervalMs: 0, sleep: async () => {}, fetchImpl: async () => { throw new Error("ECONNRESET"); } });
     expect(await get("u")).toEqual({ status: "error", reason: "ECONNRESET" });
@@ -128,18 +151,34 @@ describe("fetcher", () => {
 });
 
 describe("record", () => {
-  it("台帳の管轄情報と本文のハッシュを付ける", () => {
+  it("台帳の管轄情報とハッシュを付ける", async () => {
     const [src] = parseRegistry(JSON.parse(readFileSync("sources/registry.json", "utf8")));
-    const r = toRecord(
+    const r = await toRecord(
       { title: "t", breadcrumb: [], text: "本文", updatedAt: null, contact: null, pageId: null, kind: "article" },
       { url: "https://web.pref.hyogo.lg.jp/a.html", source: src, fetchedAt: new Date("2026-12-08T00:00:00Z"), etag: null, lastModified: null },
     );
     expect(r).toMatchObject({ sourceId: "hyogo-pref", lgCode: "280003", jurisdiction: "pref", fetchedAt: "2026-12-08T00:00:00.000Z" });
-    expect(r.contentHash).toBe(sha256("本文"));
+    expect(isCurrentHash(r.contentHash)).toBe(true);
+  });
+
+  it("本文が同じでも、電話番号や更新日が変わればハッシュが変わる。古い版のハッシュは見分けられる", async () => {
+    const p = { title: "t", breadcrumb: [], text: "本文", updatedAt: "2026-04-01", contact: { department: "課", tel: "1", fax: null, email: null }, pageId: null, kind: "article" as const };
+    const h = await contentHashOf(p);
+    expect(await contentHashOf({ ...p, contact: { ...p.contact, tel: "2" } })).not.toBe(h);
+    expect(await contentHashOf({ ...p, updatedAt: "2026-05-01" })).not.toBe(h);
+    expect(await contentHashOf({ ...p })).toBe(h);
+    expect(isCurrentHash("0123abcd")).toBe(false);
+    expect(isCurrentHash(null)).toBe(false);
   });
 });
 
 describe("links", () => {
+  it("base 要素があれば、それを基準に解決する。「?」付きの URL は集めない", async () => {
+    const { extractLinks } = await import("@/crawler/links");
+    const html = `<base href="https://web.pref.hyogo.lg.jp/"><a href="main/a.html">a</a><a href="/main/a.html?page=print">印刷</a>`;
+    expect(extractLinks(html, "https://web.pref.hyogo.lg.jp/main/b.html", source)).toEqual(["https://web.pref.hyogo.lg.jp/main/a.html"]);
+  });
+
   it("相対リンクを絶対 URL にし、同じサイト・対象パスだけを返す", async () => {
     const { extractLinks } = await import("@/crawler/links");
     const html = `<a href="/kk33/a.html">a</a><a href="b.html#x">b</a><a href="../press/c.html">c</a>

@@ -1,5 +1,6 @@
 // 検索インデックス（D1 の全文検索 + Vectorize の意味検索）への書き込みと検索。
 // Cloudflare のバインディングは最小限の型で受け取り、テストでは node:sqlite などで差し替える。
+import { sha256Hex } from "../hash";
 import { toBigramText } from "./text";
 
 // ---- バインディングの型（使う部分だけ） ----
@@ -46,11 +47,6 @@ export type IndexPage = {
   etag?: string | null;
   lastModified?: string | null;
 };
-
-async function sha256Hex(s: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 /** 断片の id（FTS の rowid と共通）。URL から決まるので、入れ直しても同じ id になる */
 export async function chunkId(url: string, ord: number): Promise<number> {
@@ -119,14 +115,28 @@ export async function pageStatements(db: D1Like, page: IndexPage, now: string): 
   return st;
 }
 
-/** ページを索引から消す SQL（D1 の batch に入れる） */
-export function deleteStatements(db: D1Like, url: string): D1Statement[] {
+/** ページを検索結果から外す SQL。URL の確認状態（crawl_state）は残す */
+export function unindexStatements(db: D1Like, url: string): D1Statement[] {
   return [
     db.prepare("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE url = ?1)").bind(url),
     db.prepare("DELETE FROM chunks WHERE url = ?1").bind(url),
     db.prepare("DELETE FROM pages WHERE url = ?1").bind(url),
-    db.prepare("DELETE FROM crawl_state WHERE url = ?1").bind(url),
   ];
+}
+
+/** ページを索引から消し、URL も忘れる SQL（D1 の batch に入れる） */
+export function deleteStatements(db: D1Like, url: string): D1Statement[] {
+  return [...unindexStatements(db, url), db.prepare("DELETE FROM crawl_state WHERE url = ?1").bind(url)];
+}
+
+/** 1 日以内に確認していないページを、次の定期更新で先に確認させる（回答の根拠に使ったページを新しく保つため） */
+export async function requestRecheck(db: D1Like, urls: readonly string[], now = Date.now()): Promise<void> {
+  if (urls.length === 0) return;
+  // 0 は「新しく見つけた URL」の意味なので、確認済みの中でいちばん古い扱いの 1 にする
+  await db
+    .prepare("UPDATE crawl_state SET checked_at = 1 WHERE url IN (SELECT value FROM json_each(?1)) AND checked_at BETWEEN 2 AND ?2")
+    .bind(JSON.stringify(urls), now - 24 * 60 * 60 * 1000)
+    .run();
 }
 
 /** ページをまとめて取り込む（D1 は 1 回の batch、埋め込みと Vectorize も 1 回ずつ） */

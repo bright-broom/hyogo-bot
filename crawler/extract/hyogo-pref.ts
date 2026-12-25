@@ -7,17 +7,19 @@
 //   #tmp_inquiry_cnt   お問い合わせ（部署名・電話番号・FAX・Eメール）
 //   meta[name=page_id] CMS のページ ID
 // テンプレートが変わったら、tests/crawler-extract.test.ts の見本 HTML と合わせて直す。
-import { parse, type HTMLElement } from "node-html-parser";
+import type { HTMLElement } from "node-html-parser";
+import { parseHtml } from "../html";
 import { normalizeText, parseJapaneseDate, toHalfWidthDigits, toPlainText } from "../text";
 import type { Contact, ExtractedPage, Extractor } from "../types";
 
-/** 本文がこれより短いページ（リンクだけの目次ページなど）は検索対象にしない */
-export const MIN_TEXT_CHARS = 40;
 /** 本文のうちリンク文字の割合がこれ以上なら一覧ページ（listing）とみなす */
 export const LISTING_LINK_RATIO = 0.6;
 
 /** リンクに付く定型の注記（検索の邪魔になるので除く） */
-const LINK_NOTES = /（(外部サイトへリンク|別ウィンドウで開きます|PDF[：:][^）]*|エクセル[：:][^）]*|ワード[：:][^）]*)）/g;
+const LINK_NOTES = /（(外部サイトへリンク(（[^（）]*）)?|別ウィンドウで開きます|PDF[：:][^）]*|エクセル[：:][^）]*|ワード[：:][^）]*)）/g;
+
+/** ページ内を移動するためだけの行 */
+const NAV_LINES = /^(ページの先頭へ戻る|このページの先頭へ|もっと見る…?)$/gm;
 
 function textOf(el: HTMLElement | null): string {
   return el ? normalizeText(toPlainText(el)) : "";
@@ -57,27 +59,28 @@ export function extractContact(root: HTMLElement): Contact | null {
   return { department, tel, fax, email: mail ?? null };
 }
 
-export const extractHyogoPref: Extractor = (html, _url): ExtractedPage | null => {
-  const root = parse(html, { comment: false });
+export const extractHyogoPref: Extractor = (html, url): ExtractedPage | null => {
+  const root = parseHtml(html);
   const contents = root.querySelector("#tmp_contents");
   if (!contents) return null;
 
+  // ページ名は #title の h1。ないページでは、本文の h1 が節の見出しのことがあるので og:title を先に見る
   const h1 = contents.querySelector("h1");
   const title =
-    (h1 && textOf(h1)) ||
+    textOf(contents.querySelector("#title h1")) ||
     root.querySelector('meta[property="og:title"]')?.getAttribute("content")?.trim() ||
+    textOf(h1) ||
     root.querySelector("title")?.text.replace(/\s*\|\s*兵庫県\s*$/, "").trim() ||
     "";
 
-  // 本文からタイトル（#title、または直下の h1）を除く
+  // 本文からタイトルを除く（ページ名と違う h1 は、見出しとして残す）
   contents.querySelector("#title")?.remove();
-  h1?.remove();
+  if (textOf(h1) === title) h1?.remove();
   // 分類ページは #tmp_idx_* に子ページの一覧が並ぶ
   const hasIndexBlock = contents.querySelector('[id^="tmp_idx"]') !== null;
   const linkChars = contents.querySelectorAll("a").reduce((n, a) => n + a.text.replace(/\s+/g, "").length, 0);
-  const text = textOf(contents).replace(LINK_NOTES, "");
-  if (text.length < MIN_TEXT_CHARS) return null;
-  const bodyChars = text.replace(/\s+/g, "").length;
+  const bodyChars = textOf(contents).replace(LINK_NOTES, "").replace(/\s+/g, "").length;
+  const text = normalizeText(toPlainText(contents, { baseUrl: url }).replace(LINK_NOTES, "").replace(NAV_LINES, ""));
 
   const updateText = root.querySelector("#tmp_update")?.text ?? "";
   return {

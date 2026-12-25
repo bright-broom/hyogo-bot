@@ -14,11 +14,11 @@ Web 検索に頼らず、兵庫県の公式ページを自分で集めて検索�
 
 | フェーズ | 内容 | 状態 |
 | --- | --- | --- |
-| P1 収集 | 県庁サイト（web.pref.hyogo.lg.jp）のクローラー。本文・更新日・問い合わせ先を取り出して保存（`crawler/`、`sources/registry.json`） | 雛形あり |
-| P2 インデックス | D1 の全文検索（全ページ）＋ Vectorize の意味検索（主要ページ）。取り込み API と送信スクリプト | 進行中 |
-| P3 回答 | 検索結果だけを根拠に回答し、出典を必ず付ける。市町の担当なら市町の窓口へ案内 | 未着手 |
-| P4 評価 | `bench/` に兵庫県向けの質問セットを追加し、正しいページを引けたかも測る | 未着手 |
-| P5 公開 | 非公式の明示・免責・リンク切れの監視を入れて公開 | 未着手 |
+| P1 収集 | 県庁サイト（web.pref.hyogo.lg.jp）のクローラー。本文・更新日・問い合わせ先を取り出して保存（`crawler/`、`sources/registry.json`） | 公開中（県庁・旅券事務所・県警の免許と手続き） |
+| P2 インデックス | D1 の全文検索（全ページ）＋ Vectorize の意味検索（主要ページ）。取り込み API・送信スクリプト・定期更新 | 公開中 |
+| P3 回答 | 検索結果だけを根拠に回答し、出典を必ず付ける。市町の担当なら市町の窓口へ案内 | 公開中 |
+| P4 評価 | `bench/` に兵庫県向けの質問セットを追加し、正しいページを引けたかも測る | 検索の評価のみ（`npm run bench:retrieval`） |
+| P5 公開 | 非公式の明示・免責・リンク切れの監視を入れて公開 | 公開中（監視はこれから） |
 | P6 拡張 | 神戸市など県内 41 市町のサイト、PDF、多言語 | 未着手 |
 
 県内の市町は、`sources/registry.json` に 1 件ずつ追加していきます（全国地方公共団体コードで管轄を区別）。
@@ -35,7 +35,9 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 ```
 
 - 対象 URL は、分類トップなど `seeds` からリンクを幅優先でたどって集め、最後に県のサイトマップの残りを確認します。県のサイトマップ（約 2 万 3 千件）は古い URL が多く、2026 年 12 月に 60 件を抜き取ったところ 44 件が 404 だったため、サイトマップだけには頼りません
-- `sources/registry.json` の `include` / `exclude` で絞ります。既定では記者発表（`/press/`）・知事関連（`/governor/`）・PDF などのファイルは除外
+- 県庁サイトのほか、県庁サイトから案内だけされている旅券事務所（www.hyogo-passport.jp）と、県警の免許・手続きのページも集めます。作りが単純なサイトは `crawler/extract/simple.ts` に本文の場所を書くだけで足せます
+- `sources/registry.json` の `include` / `exclude` で絞ります。県庁サイトでは記者発表（`/press/`）・知事関連（`/governor/`、プロフィールを除く）・PDF などのファイルを除外。「?」付きの URL は、同じ内容の別 URL が際限なく増えるため、どのサイトでも対象外
+- 表は 1 行を「 | 」区切りの 1 行にし（結合セルは下の行にも値を入れる）、ほかのサイトへのリンクには URL を添えます。取り出し方を変えたら `crawler/record.ts` の `EXTRACTOR_VERSION` を上げてください（全ページを順に取り直します）
 - 取り出す項目: タイトル、パンくず、本文（`#tmp_contents`）、更新日（`#tmp_update`）、問い合わせ先（`#tmp_inquiry_cnt` の部署・電話・FAX・メール）、ページ ID、種類（`article` 中身のあるページ / `listing` 分類ページなどの一覧）
 - 結果は `data/pages/<source>.jsonl`（1 行 1 ページ）に出力。2 回目以降は ETag / Last-Modified を使って変わったページだけ取り直します
 - アクセスは 1 秒に 1 回、User-Agent にこのリポジトリの URL を入れて名乗ります
@@ -46,7 +48,9 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 
 - **全文検索（D1・全ページ）**: 本文を 500 字前後の断片に分け、2 文字ずつずらした組（bigram）にして FTS5 に入れる（`lib/rag/text.ts`・`db/schema.sql`）。日本語の単語分割がなくても「申請」のような 2 文字の語まで部分一致で見つかる
 - **意味検索（Vectorize・主要ページ）**: Workers AI の `@cf/baai/bge-m3`（1024 次元）で埋め込みを作る。無料枠の保存量（500 万次元）に収まるよう、中身のあるページを更新日の新しい順に約 4,500 件まで入れる
-- 質問が来たら両方で探し、順位を混ぜて上位 4 ページを「資料」としてプロンプトに入れる（`lib/rag/search.ts`）。資料がなければ推測せず窓口を案内させる
+- 質問が来たら両方で探し、順位を混ぜたうえで、語の一致・年度の新しさ・ページの種類で並べ直す（`lib/rag/rank.ts`）。上位 4 ページから質問に関係する部分を選び、「資料」としてプロンプトに入れる（`lib/rag/search.ts`）。資料がなければ推測せず窓口を案内させる
+- 話し言葉と公式ページの言葉の違い（引っ越し → 転入・転出など）は `lib/rag/text.ts` の `SYNONYMS` で補う
+- 出典は、モデルに「[資料1]」と番号だけを書かせ、題名と URL はプログラムが検索結果から付ける。モデルが書いた URL は、資料にあるものだけを残す（`lib/chat/citations.ts`）
 
 取り込みの流れ:
 
@@ -54,7 +58,14 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 2. `INGEST_TOKEN=... npm run upload-index` で、変わったページだけを本番の `/api/admin/ingest` に送る。D1 の無料枠（1 日 10 万行の書き込み）を超えないよう、1 回に書く量を区切る（`--max-rows`、既定 8 万行。続きは翌日）
 3. `/api/admin/ingest` は Worker のシークレット `INGEST_TOKEN`（32 文字以上）がないと使えない
 
-初回の取り込みのあとは、Cloudflare の定期実行（`crons/refresh.ts`、5 分ごと）が、確認の古いページから 20 件ずつ取り直します（`lib/rag/refresh.ts`）。変わっていないページは 304 で済ませ、変わったページだけ索引を入れ替え、消えたページは索引から消し、ページ内で見つけた新しいリンクは次回以降に取りに行きます。無料プランの CPU 上限（1 回 10ms）に収まるよう、1 回に HTML を解析するのは 2 件までです。県サイト全体を約 3 日で 1 周します。
+初回の取り込みのあとは、Cloudflare の定期実行（`crons/refresh.ts`、1 分ごと）が、最大 8 件ずつ取り直します（`lib/rag/refresh.ts`）。
+
+- 新しく見つけた URL と、確認が古いページを必ず混ぜます（新しい URL だけを優先すると、既存ページの内容が古いまま残るため）
+- 回答の根拠に使ったページは、最後の確認から 1 日以上たっていれば次の回で優先して確認します
+- 変わっていないページは 304 で済ませ、変わったページだけ索引を入れ替えます。本文が同じでも、電話番号や更新日が変われば反映します
+- 消えた・転送された・中身がなくなった・対象外になったページは索引から消します。サイトの作りが変わって読めないときは前の内容を残し、`refresh.unreadable` をエラーログに出します
+- 台帳に情報源や `seeds` を足すと、デプロイ後の定期更新から自動で集まり始めます
+- 無料プランの CPU 時間に合わせ、1 回に HTML を解析するのは 2 件まで（1 日 最大 2,880 件）。全ページの作り直しには 5〜8 日かかります
 
 D1 のデータベース `hyogo-bot` はダッシュボードで作成済み（`void.config.ts`）。Vectorize のインデックス `hyogo-bot-pages`（1024 次元・cosine）はダッシュボードから作れないため、Workers Builds のビルド時に `scripts/ensure-vectorize.mjs` が作る（作成済み）。
 
@@ -109,7 +120,7 @@ npm run deploy
 - `routes/api/chat.ts` — チャット API の入口（Void のサーバールート）。Cloudflare のバインディングを `lib/chat/handler.ts` に渡すだけです。`handler.ts` は検証 → レート制限 → プロンプト組み立て → LLM 呼び出し → ストリーミング返却の流れだけを書き、処理の中身は `lib/chat/` に分けています（下の「コードの構成」参照）
 - LLM: 既定は Cloudflare Workers AI の `@cf/google/gemma-4-26b-a4b-it`（`void.config.ts` の `ai` バインディング）。環境変数 `WORKERS_AI_MODEL` で別のモデル（例: `@cf/zai-org/glm-4.7-flash`）に変えられます
   - 費用: Workers AI は 1 日 10,000 Neurons まで無料（毎日 0 時 UTC にリセット）。1 往復あたり数十 Neurons 程度なので、1 日数百回の会話までは無料枠に収まる見込みです。**Workers の無料プランなら、無料枠を超えた分はエラーになるだけで課金されません**（有料プランでは超過分が $0.011 / 1,000 Neurons で課金）
-  - Workers AI では Web 検索をしないため、出典リンクは付きません。金額や期限は公式サイト・窓口で確認するよう案内します
+  - Workers AI では Web 検索をせず、検索インデックスで見つけた公式ページを根拠にして出典を付けます
   - `OPENROUTER_API_KEY` を設定すると OpenRouter に切り替わり、政府・自治体サイトに限定した Web 検索と出典表示が使えます（モデルは `OPENROUTER_MODEL`、既定 `openai/gpt-6-luna`）
 - 振り仮名: 画面右上のスイッチで、漢字に振り仮名（HTML の `<ruby>` 要素）を付けて表示できます。読みは形態素解析ライブラリ [kuromoji](https://github.com/takuyaa/kuromoji.js) を使って**ブラウザ上で**求めます（`src/Furigana.tsx` / `lib/furigana-core.ts`、外部 API は使いません）。辞書（約 17MB）は Worker に同梱できないため、ビルド時に `public/kuromoji-dict/` へコピーして静的ファイルとして配り、振り仮名を初めてオンにしたときだけ読み込みます
 - 支援制度を探す（AI インタビュー）: 最初の画面の「使える支援制度を探す」ボタンで開始。ボットが困りごと・世帯構成・市区町村・収入の目安などを一問ずつ聞き取り、利用できそうな給付・手当・減免・貸付・相談窓口を、申請先・期限・出典つきで一覧表示します。氏名や詳しい住所などの個人情報は聞きません。API には `mode: "support"` を付けて送り、専用のシステムプロンプトに切り替えます
@@ -224,6 +235,7 @@ lib/
     sse.ts               LLM の SSE 応答 → 本文テキストのストリーム（出典の付与）
     domains.ts           検索・出典に使ってよいドメインの判定
     blocked.ts           回答しない話題
+    citations.ts         出典の番号を、検索結果の題名とリンクに置きかえる
     log.ts               構造化ログ（JSON 1 行。利用者の入力は出さない）
     cache.ts             1 問目の回答キャッシュ（Cloudflare Cache API）
     llm/                 LLM の呼び出し先（共通インターフェース ChatProvider）
@@ -232,7 +244,13 @@ lib/
   client/chat-stream.ts  ブラウザ側のストリーミング受信（中断対応）
   client/useStickToBottom.ts  チャットのスクロール制御
   furigana-core.ts       振り仮名の付与ロジック
-crawler/ / sources/      県のサイトのクローラー（P1）
+  rag/
+    search.ts            資料の検索（全文検索 + 意味検索）とプロンプト用の整形
+    rank.ts              ページの並べ替えと、資料に入れる本文の選び方（純粋関数）
+    text.ts              検索語・同義語・bigram・本文の分割（純粋関数）
+    store.ts             索引（D1・Vectorize）への読み書き
+    refresh.ts           定期更新
+crawler/ / sources/      公式サイトのクローラーと台帳（P1）
 config/_headers          静的ファイルのセキュリティヘッダー（ビルド後に dist/client へコピー）
 vite.config.ts / void.config.ts / env.ts   Vite・Void・環境変数の設定
 tests/                   Vitest のユニットテスト
@@ -243,6 +261,7 @@ tests/                   Vitest のユニットテスト
 ```bash
 npm run check   # 型チェック（tsc）＋ユニットテスト（Vitest）
 npm test        # テストだけ
+npm run bench:retrieval -- data/pages/hyogo-pref.jsonl   # 検索の評価（LLM は使わない。先に npm run crawl が必要）
 ```
 
 ```mermaid

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { handleChat, stringEnv } from "@/lib/chat/handler";
 import type { WorkersAiBinding } from "@/lib/chat/llm/workers-ai";
+import { ingestPages } from "@/lib/rag/store";
+import { fakeD1 } from "./helpers/d1";
 
 // Workers AI の SSE 応答を真似たストリーム
 function fakeAi(chunks: string[]): WorkersAiBinding & { calls: Record<string, unknown>[] } {
@@ -46,6 +48,23 @@ describe("handleChat", () => {
     const messages = ai.calls[0].messages as { role: string; content: string }[];
     expect(messages[0].role).toBe("system");
     expect(messages[0].content).toContain("兵庫県の公式サービスではない");
+  });
+
+  it("検索で見つけた資料をプロンプトに入れ、出典は番号から本物のリンクにして返す", async () => {
+    const db = fakeD1();
+    await ingestPages({ db }, [
+      {
+        url: "https://web.pref.hyogo.lg.jp/x.html", sourceId: "hyogo-pref", lgCode: "280003", jurisdiction: "pref", title: "架空手当のご案内", breadcrumb: ["福祉"],
+        updatedAt: "2026-04-01", contact: null, kind: "article", contentHash: "h", chunks: ["架空手当は月額1,234円です。"], vector: false,
+      },
+    ]);
+    const ai = fakeAi(["月額1,234円です。\n出典: [資", "料1]"]);
+    const question = "架空手当の金額を教えてください。".repeat(5);
+    const res = await handleChat(post({ messages: [{ role: "user", content: question }] }), { ...deps(ai), db });
+    expect(await res.text()).toBe("月額1,234円です。\n出典: [架空手当のご案内](https://web.pref.hyogo.lg.jp/x.html)");
+    const [system] = ai.calls[0].messages as { content: string }[];
+    expect(system.content).toContain("架空手当は月額1,234円です。");
+    expect(system.content).not.toContain("https://web.pref.hyogo.lg.jp/x.html");
   });
 
   it("別サイトからの送信・不正な形式・AI の設定なしを断る", async () => {

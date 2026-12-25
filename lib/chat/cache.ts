@@ -7,6 +7,7 @@
 // - 個人の事情が入りやすい長い文面はキャッシュしない
 // - 失敗した回答・空の回答はキャッシュしない
 
+import { sha256Hex } from "../hash";
 import type { Mode } from "./types";
 
 export type AnswerCache = {
@@ -55,8 +56,7 @@ export async function cacheKey(input: CacheKeyInput): Promise<string> {
     input.day,
     normalizeQuestion(input.question),
   ].join("\u0000");
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256Hex(raw);
 }
 
 /** 日本時間の日付（YYYY-MM-DD） */

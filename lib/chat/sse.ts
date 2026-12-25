@@ -2,6 +2,8 @@
 // OpenAI 互換形式（choices[].delta.content、OpenRouter・新しい Workers AI モデル）と
 // Workers AI の従来形式（response）の両方に対応する。思考（reasoning）部分は流さない。
 
+import type { TextTransform } from "./citations";
+
 export type Citation = { url: string; title?: string };
 
 /** モデルが報告したトークン使用量（返さないモデルもある） */
@@ -10,6 +12,8 @@ export type Usage = { inputTokens?: number; outputTokens?: number };
 export type TextStreamOptions = {
   /** 出典として載せてよい URL を返す（載せない場合は null） */
   acceptCitation?: (url: string) => string | null;
+  /** 本文を画面に出す前に書きかえる（出典の番号をリンクにするなど） */
+  transform?: TextTransform;
   /** 末尾に載せる出典の最大数 */
   maxCitations?: number;
   /** 上流から届いたエラー（ログ用。利用者の入力は含めない） */
@@ -90,7 +94,7 @@ export function toTextStream(
   upstream: ReadableStream<Uint8Array>,
   options: TextStreamOptions = {},
 ): ReadableStream<Uint8Array> {
-  const { acceptCitation = () => null, maxCitations = 3, onUpstreamError, onComplete } = options;
+  const { acceptCitation = () => null, maxCitations = 3, transform, onUpstreamError, onComplete } = options;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const reader = upstream.getReader();
@@ -101,6 +105,7 @@ export function toTextStream(
   let usage: Usage = {};
 
   const emit = (text: string, controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (!text) return;
     emitted += text;
     controller.enqueue(encoder.encode(text));
   };
@@ -119,7 +124,7 @@ export function toTextStream(
       const url = acceptCitation(c.url);
       if (url && !citations.has(url)) citations.set(url, { url, title: c.title });
     }
-    if (parsed.text) emit(parsed.text, controller);
+    if (parsed.text) emit(transform ? transform.push(parsed.text) : parsed.text, controller);
   };
 
   return new ReadableStream<Uint8Array>({
@@ -136,6 +141,7 @@ export function toTextStream(
         // 最後の行が改行で終わっていない場合や、デコーダーに残ったバイトも処理する
         buffer += decoder.decode();
         if (buffer) handleLine(buffer, controller);
+        if (transform) emit(transform.flush(), controller);
 
         if (!emitted.trim()) {
           // 空のまま 200 を返すと画面が無反応に見えるため、理由を伝える

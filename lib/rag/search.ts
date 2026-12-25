@@ -1,7 +1,9 @@
 // 質問に関係するページを探し、回答の根拠（資料）としてプロンプトに渡す形にする。
-// 全文検索（D1・全ページ）と意味検索（Vectorize・主要ページ）の結果を順位で混ぜる（Reciprocal Rank Fusion）。
+// 全文検索（D1・全ページ）と意味検索（Vectorize・主要ページ）の結果を順位で混ぜ（Reciprocal Rank Fusion）、
+// 語の一致・年度の新しさなどで並べ直す（rank.ts）。
+import { type Candidate, type Chunk, scorePage, selectExcerpts } from "./rank";
 import { type D1Like, type EmbedderLike, type VectorizeLike, embed } from "./store";
-import { ftsQuery } from "./text";
+import { ftsQuery, keywords, synonyms } from "./text";
 
 export type Source = {
   url: string;
@@ -9,106 +11,126 @@ export type Source = {
   breadcrumb: string;
   updatedAt: string | null;
   contact: { department: string | null; tel: string | null; email: string | null } | null;
-  /** 関係する本文（最大 2 断片） */
+  /** 質問に関係する本文 */
   excerpts: string[];
 };
 
-type ChunkRow = { id: number; url: string; ord: number; text: string };
-type PageRow = { url: string; title: string; breadcrumb: string; updated_at: string | null; contact: string | null };
+type PageRow = { url: string; title: string; breadcrumb: string; updated_at: string | null; contact: string | null; kind: string };
 
 const RRF_K = 60;
+/** 資料ごとの本文の長さ（上位ほど長く）。合計がそのまま毎回の入力トークンになる */
+const EXCERPT_CHARS = [1500, 1000, 800, 600];
+/** 1 ページから読む断片の上限（長大なページで D1 の読み取り量が増えすぎないように） */
+const MAX_CHUNKS_PER_PAGE = 40;
 
-export type SearchOptions = { ftsLimit?: number; vectorTopK?: number; maxSources?: number; minVectorScore?: number };
+export type SearchDeps = { db: D1Like; vectorize?: VectorizeLike; ai?: EmbedderLike };
+export type SearchOptions = {
+  ftsLimit?: number;
+  vectorTopK?: number;
+  maxSources?: number;
+  minVectorScore?: number;
+  /** 今日（YYYY-MM-DD、日本時間）。年度が過ぎたページを見分けるのに使う */
+  today: string;
+  /** 意味検索が失敗したとき（ログ用）。全文検索の結果で続ける */
+  onVectorError?: (err: unknown) => void;
+};
 
-export async function searchSources(
-  deps: { db: D1Like; vectorize?: VectorizeLike; ai?: EmbedderLike },
-  question: string,
-  opts: SearchOptions = {},
-): Promise<Source[]> {
-  const { ftsLimit = 12, vectorTopK = 6, maxSources = 4, minVectorScore = 0.45 } = opts;
-  const score = new Map<string, number>();
-  const chunksByUrl = new Map<string, ChunkRow[]>();
-  const addChunk = (c: ChunkRow) => {
-    const list = chunksByUrl.get(c.url) ?? [];
-    if (!list.some((x) => x.id === c.id)) list.push(c);
-    chunksByUrl.set(c.url, list);
-  };
+const placeholders = (n: number) => Array.from({ length: n }, (_, i) => `?${i + 1}`).join(", ");
 
-  // 1) 全文検索（bigram のフレーズ検索。語の一致に強い）
+/** 全文検索（bigram のフレーズ検索。語の一致に強い）。順位順の URL と、当たった断片の本文 */
+async function searchText(db: D1Like, question: string, limit: number): Promise<Map<string, string>> {
   const match = ftsQuery(question);
-  if (match) {
-    const { results } = await deps.db
-      .prepare(
-        `SELECT c.id, c.url, c.ord, c.text FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
-         WHERE chunks_fts MATCH ?1 ORDER BY bm25(chunks_fts) LIMIT ?2`,
-      )
-      .bind(match, ftsLimit)
-      .all<ChunkRow>();
-    const seen = new Set<string>();
-    for (const c of results) {
-      addChunk(c);
-      if (seen.has(c.url)) continue;
-      seen.add(c.url);
-      score.set(c.url, (score.get(c.url) ?? 0) + 1 / (RRF_K + seen.size));
-    }
-  }
-
-  // 2) 意味検索（言い換えに強い。主要ページだけが入っている）
-  if (deps.vectorize && deps.ai) {
-    try {
-      const [vector] = await embed(deps.ai, [question]);
-      const { matches } = await deps.vectorize.query(vector, { topK: vectorTopK, returnMetadata: "all" });
-      matches
-        .filter((m) => m.score >= minVectorScore && typeof m.metadata?.url === "string")
-        .forEach((m, i) => {
-          const url = m.metadata!.url as string;
-          score.set(url, (score.get(url) ?? 0) + 1 / (RRF_K + i + 1));
-        });
-    } catch {
-      // 意味検索が使えなくても全文検索の結果で続ける
-    }
-  }
-
-  const urls = [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxSources).map(([u]) => u);
-  if (urls.length === 0) return [];
-
-  // 意味検索だけで見つかったページは、冒頭の断片を根拠にする
-  const missing = urls.filter((u) => !chunksByUrl.has(u));
-  const placeholders = (n: number) => Array.from({ length: n }, (_, i) => `?${i + 1}`).join(", ");
-  if (missing.length) {
-    const { results } = await deps.db
-      .prepare(`SELECT id, url, ord, text FROM chunks WHERE ord = 0 AND url IN (${placeholders(missing.length)})`)
-      .bind(...missing)
-      .all<ChunkRow>();
-    results.forEach(addChunk);
-  }
-  const { results: pages } = await deps.db
-    .prepare(`SELECT url, title, breadcrumb, updated_at, contact FROM pages WHERE url IN (${placeholders(urls.length)})`)
-    .bind(...urls)
-    .all<PageRow>();
-  const pageByUrl = new Map(pages.map((p) => [p.url, p]));
-
-  return urls.flatMap((url) => {
-    const p = pageByUrl.get(url);
-    if (!p) return [];
-    const excerpts = (chunksByUrl.get(url) ?? [])
-      .sort((a, b) => a.ord - b.ord)
-      .slice(0, 2)
-      .map((c) => c.text);
-    let contact: Source["contact"] = null;
-    try {
-      contact = p.contact ? JSON.parse(p.contact) : null;
-    } catch {}
-    return [{ url, title: p.title, breadcrumb: p.breadcrumb, updatedAt: p.updated_at, contact, excerpts }];
-  });
+  const byUrl = new Map<string, string>();
+  if (!match) return byUrl;
+  const { results } = await db
+    .prepare(
+      `SELECT c.url, c.text FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
+       WHERE chunks_fts MATCH ?1 ORDER BY bm25(chunks_fts) LIMIT ?2`,
+    )
+    .bind(match, limit)
+    .all<{ url: string; text: string }>();
+  for (const { url, text } of results) byUrl.set(url, byUrl.has(url) ? `${byUrl.get(url)}\n${text}` : text);
+  return byUrl;
 }
 
-/** 検索結果をプロンプトに入れる「資料」の文章にする（1 資料あたり本文は最大 maxChars 文字。空行は入れない） */
-export function formatSources(sources: Source[], maxChars = 700): string {
+/** 意味検索（言い換えに強い。主要ページだけが入っている）。順位順の URL */
+async function searchMeaning(deps: SearchDeps, question: string, topK: number, minScore: number): Promise<string[]> {
+  if (!deps.vectorize || !deps.ai) return [];
+  const [vector] = await embed(deps.ai, [question]);
+  const { matches } = await deps.vectorize.query(vector, { topK, returnMetadata: "all" });
+  return matches.flatMap((m) => (m.score >= minScore && typeof m.metadata?.url === "string" ? [m.metadata.url] : []));
+}
+
+function parseContact(json: string | null): Source["contact"] {
+  try {
+    return json ? JSON.parse(json) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function searchSources(deps: SearchDeps, question: string, opts: SearchOptions): Promise<Source[]> {
+  const { ftsLimit = 40, vectorTopK = 10, maxSources = 4, minVectorScore = 0.45, today, onVectorError } = opts;
+  const [matched, similar] = await Promise.all([
+    searchText(deps.db, question, ftsLimit),
+    searchMeaning(deps, question, vectorTopK, minVectorScore).catch((err) => {
+      onVectorError?.(err);
+      return [];
+    }),
+  ]);
+
+  const base = new Map<string, number>();
+  for (const ranking of [[...matched.keys()], similar]) {
+    ranking.forEach((url, i) => base.set(url, (base.get(url) ?? 0) + 1 / (RRF_K + i + 1)));
+  }
+  if (base.size === 0) return [];
+
+  const urls = [...base.keys()];
+  const { results: pages } = await deps.db
+    .prepare(`SELECT url, title, breadcrumb, updated_at, contact, kind FROM pages WHERE url IN (${placeholders(urls.length)})`)
+    .bind(...urls)
+    .all<PageRow>();
+
+  const words = [...new Set([...keywords(question), ...synonyms(question)])];
+  const candidate = (p: PageRow): Candidate => ({
+    title: p.title,
+    breadcrumb: p.breadcrumb,
+    updatedAt: p.updated_at,
+    kind: p.kind,
+    matched: matched.get(p.url) ?? "",
+    base: base.get(p.url)!,
+  });
+  const top = pages
+    .map((page) => ({ page, score: scorePage(candidate(page), { question, words, today }) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxSources)
+    .map(({ page }) => page);
+  if (top.length === 0) return [];
+
+  const { results: chunks } = await deps.db
+    .prepare(`SELECT url, ord, text FROM chunks WHERE url IN (${placeholders(top.length)}) AND ord < ${MAX_CHUNKS_PER_PAGE}`)
+    .bind(...top.map((p) => p.url))
+    .all<Chunk & { url: string }>();
+
+  return top.map((p, i) => ({
+    url: p.url,
+    title: p.title,
+    breadcrumb: p.breadcrumb,
+    updatedAt: p.updated_at,
+    contact: parseContact(p.contact),
+    excerpts: selectExcerpts(chunks.filter((c) => c.url === p.url), words, EXCERPT_CHARS[i] ?? EXCERPT_CHARS.at(-1)!),
+  }));
+}
+
+/**
+ * 検索結果をプロンプトに入れる「資料」の文章にする（空行は入れない）。
+ * URL は渡さず番号だけを付ける。モデルには番号で出典を書かせ、リンクはプログラムで付ける（lib/chat/citations.ts）
+ */
+export function formatSources(sources: readonly Source[]): string {
   return sources
     .map((s, i) => {
-      const head = `[資料${i + 1}] ${s.title}（${s.breadcrumb}${s.updatedAt ? `、更新日 ${s.updatedAt}` : ""}）\nURL: ${s.url}`;
-      const body = s.excerpts.join("\n").replace(/\n{2,}/g, "\n").slice(0, maxChars);
+      const head = `[資料${i + 1}] ${s.title}（${s.breadcrumb}${s.updatedAt ? `、更新日 ${s.updatedAt}` : ""}）`;
+      const body = s.excerpts.join("\n").replace(/\n{2,}/g, "\n");
       const c = s.contact;
       const contact = c && (c.department || c.tel) ? `\n問い合わせ: ${[c.department, c.tel && `電話 ${c.tel}`].filter(Boolean).join(" ")}` : "";
       return `${head}\n${body}${contact}`;

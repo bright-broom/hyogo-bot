@@ -35,21 +35,59 @@ export function toBigramText(s: string): string {
   return runs(s).map((r) => bigramsOf(r).join(" ")).join(" ");
 }
 
-// 質問から外す語（ひらがなだけの語・よくある言い回し）
-const STOP = new Set(["について", "ください", "教えて", "おしえて", "どこ", "どう", "なに", "いつ", "ですか", "ますか", "したい", "できる", "ある", "いい", "方法", "場合"]);
+// 質問から外す語（よくある言い回し）
+const STOP = new Set(["場合", "方法", "必要", "可能", "教", "詳細", "情報", "一覧", "最新", "現在", "今年", "今日"]);
+// ほぼ全ページに出てくるので、ほかの語があれば検索に使わない語
+const TOO_COMMON = new Set(["兵庫", "兵庫県", "県内", "兵庫県内", "兵庫県庁"]);
+
+/**
+ * 話し言葉 → 公式ページで使われる言葉。質問に左の表現があれば、右の語でも探す。
+ * 質問の言葉がページに出てこないために見つからない、という例が見つかったら足す。
+ */
+const SYNONYMS: readonly (readonly [RegExp, readonly string[]])[] = [
+  [/引っ?越|転居/, ["転入", "転出", "住所変更"]],
+  [/ごみ|ゴミ/, ["廃棄物"]],
+  [/免許/, ["運転免許"]],
+  [/(納付|支払い?|納税)期限/, ["納期限"]],
+  [/車検|車の税|自動車の税/, ["自動車税"]],
+  [/パスポート/, ["旅券"]],
+  [/(パスポート|旅券).*(更新|切り?替)/, ["有効なパスポート", "切替"]],
+  [/どこ|場所|窓口/, ["窓口", "所在地"]],
+  [/高校/, ["高等学校"]],
+  [/入試|受験/, ["入学者選抜"]],
+  [/授業料|学費/, ["就学支援金", "奨学給付金"]],
+  [/保育園/, ["保育所"]],
+  [/知事/, ["知事のプロフィール"]],
+  [/県庁/, ["兵庫県ホームページの概要", "代表"]],
+  [/人口/, ["推計人口"]],
+  [/時給/, ["最低賃金"]],
+];
+
+// 送り仮名を挟む語（子育て支援・引っ越し・申し込み）。助詞の「の・は・を…」でつながるものは含めない
+// 「使える子育て支援」から「子育て支援」も取れるよう、重なりを許して探す
+const COMPOUND = /(?<!\p{Script=Han})(?=(\p{Script=Han}+(?:(?![のはをがにでとへもやな])\p{Script=Hiragana}){1,2}\p{Script=Han}+))/gu;
+
+const MAX_KEYWORDS = 10;
 
 /**
  * 質問を検索語に分ける。漢字・カタカナ・英数字のまとまりを語とみなし、ひらがなは区切りとして扱う
  * （「パスポートの申請はどこ」→「パスポート」「申請」）。1 文字の語は外す。
  */
 export function keywords(question: string): string[] {
-  const words: string[] = [];
+  const words = new Set<string>();
   for (const r of runs(question)) {
-    for (const w of r.split(/[\p{Script=Hiragana}]+/u)) {
-      if ([...w].length >= 2 && !STOP.has(w) && !words.includes(w)) words.push(w);
-    }
+    for (const m of r.matchAll(COMPOUND)) words.add(m[1]);
+    for (const w of r.split(/[\p{Script=Hiragana}]+/u)) if ([...w].length >= 2) words.add(w);
   }
-  return words.slice(0, 8);
+  const specific = [...words].filter((w) => !STOP.has(w) && !TOO_COMMON.has(w));
+  const list = specific.length ? specific : [...words].filter((w) => !STOP.has(w));
+  return list.slice(0, MAX_KEYWORDS);
+}
+
+/** 質問の言葉に対応する、公式ページ側の言葉 */
+export function synonyms(question: string): string[] {
+  const q = normalize(question);
+  return [...new Set(SYNONYMS.filter(([re]) => re.test(q)).flatMap(([, words]) => words))];
 }
 
 /**
@@ -57,8 +95,20 @@ export function keywords(question: string): string[] {
  * 語がなければ null（全文検索はしない）。利用者の入力はフレーズ内に入れるので演算子として解釈されない。
  */
 export function ftsQuery(question: string): string | null {
-  const phrases = keywords(question).map((w) => `"${bigramsOf(w).join(" ").replace(/"/g, "")}"`);
+  const words = new Set([...keywords(question), ...synonyms(question)]);
+  const phrases = [...words].map((w) => `"${toBigramText(w).replace(/"/g, "")}"`);
   return phrases.length ? phrases.join(" OR ") : null;
+}
+
+/** 検索に使う質問文。最後の質問だけで語が足りなければ、前の質問も足して話の流れを拾う */
+export function searchQuestion(userMessages: readonly string[], maxTurns = 2): string {
+  const recent = userMessages.slice(-maxTurns).reverse();
+  let question = "";
+  for (const m of recent) {
+    question = question ? `${question}\n${m}` : m;
+    if (keywords(question).length >= 2) break;
+  }
+  return question;
 }
 
 /**
