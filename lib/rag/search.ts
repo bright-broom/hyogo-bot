@@ -4,7 +4,7 @@
 import { placesIn } from "./places";
 import { type Candidate, type Chunk, scorePage, selectExcerpts } from "./rank";
 import { type D1Like, type EmbedderLike, type VectorizeLike, embed } from "./store";
-import { asksLocation, ftsQuery, ftsQueryAll, keywords, synonyms } from "./text";
+import { asksLocation, ftsQuery, ftsQueryAll, keywords, normalize, synonyms } from "./text";
 
 export type Source = {
   url: string;
@@ -36,8 +36,26 @@ export type SearchOptions = {
   onVectorError?: (err: unknown) => void;
 };
 
-/** 順位を点数にする（Reciprocal Rank Fusion） */
-const rankScores = (urls: readonly string[]) => new Map(urls.map((url, i) => [url, 1 / (RRF_K + i + 1)]));
+/** 2 つ目以降の順位を足すときの重み */
+const EXTRA_WEIGHT = 0.15;
+
+/**
+ * いくつかの順位を 1 つの点数に混ぜる。いちばん良い順位を主に使い、ほかの順位でも見つかったことは少しだけ足す。
+ * 単純に足すと、意味検索に入っているページ（容量の都合で全体の 4 分の 1 ほど）だけが二重に点を得て、
+ * 入っていないページは、質問にぴったりでも負けてしまう。
+ */
+export function blendRankings(rankings: readonly (readonly string[])[]): Map<string, number> {
+  const scores = new Map<string, number[]>();
+  for (const urls of rankings) {
+    urls.forEach((url, i) => scores.set(url, [...(scores.get(url) ?? []), 1 / (RRF_K + i + 1)]));
+  }
+  return new Map(
+    [...scores].map(([url, list]) => {
+      const best = Math.max(...list);
+      return [url, best + EXTRA_WEIGHT * (list.reduce((a, b) => a + b, 0) - best)];
+    }),
+  );
+}
 
 const placeholders = (n: number) => Array.from({ length: n }, (_, i) => `?${i + 1}`).join(", ");
 
@@ -85,11 +103,7 @@ export async function searchSources(deps: SearchDeps, question: string, opts: Se
     }),
   ]);
 
-  // 全文検索の 2 つの式は同じ語を見ているので、足さずに良い方の順位を使う（足すと意味検索より重くなりすぎる）
-  const text = rankScores([...anyWord.keys()]);
-  for (const [url, score] of rankScores([...allWords.keys()])) text.set(url, Math.max(score, text.get(url) ?? 0));
-  const base = rankScores(similar);
-  for (const [url, score] of text) base.set(url, score + (base.get(url) ?? 0));
+  const base = blendRankings([[...anyWord.keys()], [...allWords.keys()], similar]);
   if (base.size === 0) return [];
 
   const matched = (url: string) => [anyWord.get(url), allWords.get(url)].filter(Boolean).join("\n");
@@ -122,13 +136,19 @@ export async function searchSources(deps: SearchDeps, question: string, opts: Se
     .bind(...top.map((p) => p.url))
     .all<Chunk & { url: string }>();
 
+  // ページ名に出てくる語（「県営住宅」のページの「県営住宅」）はページ中にあり、箇所を選ぶ手がかりにならないので外す
+  const wordsWithin = (p: PageRow) => {
+    const title = normalize(p.title);
+    const rest = words.filter((w) => !title.includes(w));
+    return rest.length ? rest : words;
+  };
   return top.map((p, i) => ({
     url: p.url,
     title: p.title,
     breadcrumb: p.breadcrumb,
     updatedAt: p.updated_at,
     contact: parseContact(p.contact),
-    excerpts: selectExcerpts(chunks.filter((c) => c.url === p.url), words, EXCERPT_CHARS[i] ?? EXCERPT_CHARS.at(-1)!),
+    excerpts: selectExcerpts(chunks.filter((c) => c.url === p.url), wordsWithin(p), EXCERPT_CHARS[i] ?? EXCERPT_CHARS.at(-1)!),
   }));
 }
 
