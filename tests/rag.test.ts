@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { systemPrompt } from "@/lib/chat/prompts";
-import { formatSources, searchSources } from "@/lib/rag/search";
+import { blendRankings, formatSources, searchSources } from "@/lib/rag/search";
 import { placesIn } from "@/lib/rag/places";
 import { reiwaFiscalYear, scorePage, selectExcerpts } from "@/lib/rag/rank";
 import { type D1Like, type IndexPage, type VectorizeLike, chunkId, ingestPages, requestRecheck } from "@/lib/rag/store";
@@ -290,6 +290,16 @@ describe("clip", () => {
     const joined = chunkText(text, 100);
     expect(joined.length).toBeGreaterThan(5);
     for (let i = 0; i < 60; i++) expect(joined.some((c) => c.includes(`1丁目${100 + i}`))).toBe(true);
+  });
+});
+
+describe("blendRankings", () => {
+  it("意味検索に入っていないだけのページが、両方に入っているページに大きく負けない", () => {
+    const s = blendRankings([["a", "b", "c", "d"], ["d", "x"]]);
+    expect(s.get("a")!).toBeGreaterThan(s.get("x")!);
+    // 両方で見つかったことは少しだけ有利に働く
+    expect(s.get("d")!).toBeGreaterThan(s.get("a")!);
+    expect(s.get("d")! / s.get("a")!).toBeLessThan(1.2);
   });
 });
 

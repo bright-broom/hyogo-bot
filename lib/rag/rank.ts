@@ -49,6 +49,8 @@ export function scorePage(c: Candidate, ctx: { question: string; words: readonly
   let score = c.base;
   const text = `${c.title}\n${c.breadcrumb}\n${c.matched}`;
   score *= 0.4 + coverage(text, ctx.words);
+  // 質問の語が見出しになっているページは、その説明が載っている見込みが高い（「4. 申込資格」など）
+  if (hasHeading(c.matched, ctx.words)) score *= 1.3;
   if (ctx.places.length) score *= 0.4 + 0.6 * coverage(text, ctx.places);
   // パンくずの末尾は、ページ名より具体的なことがある（「旅券事務所」に対して「旅券事務所（申請窓口）」）
   score *= 1 + coverage(`${c.title}\n${c.breadcrumb.split(" > ").at(-1)}`, ctx.words);
@@ -71,6 +73,7 @@ export type Chunk = { ord: number; text: string };
 
 /** 冒頭から必ず入れる文字数（「受付は終了しました」などの大事なお知らせが冒頭にあるため） */
 const LEAD_CHARS = 200;
+const MIN_PIECE_CHARS = 20;
 const OMITTED = "（中略）";
 
 /** 見出しらしい短い行から、番号や記号を除いたもの（「4. 申込資格」→「申込資格」） */
@@ -81,11 +84,16 @@ function headings(text: string): string[] {
     .map((l) => l.replace(/^[\s\d.()（）・■○◎●【〇ア-オ]+/, "").replace(/[\s】:]+$/, ""));
 }
 
+/** 質問の語がそのまま見出しになっているか */
+function hasHeading(text: string, words: readonly string[]): boolean {
+  const lines = headings(text);
+  return words.some((w) => lines.includes(w));
+}
+
 /** 断片が質問にどれだけ関係するか。語が見出しになっている断片は、その説明が続くので優先する */
 function relevance(text: string, words: readonly string[]): number {
   const hit = coverage(text, words);
-  const lines = headings(text);
-  return hit > 0 && words.some((w) => lines.includes(w)) ? hit + 0.5 : hit;
+  return hit > 0 && hasHeading(text, words) ? hit + 0.5 : hit;
 }
 
 /**
@@ -102,6 +110,8 @@ export function selectExcerpts(chunks: readonly Chunk[], words: readonly string[
     const before = picked.get(c.ord)?.length ?? 0;
     const text = clip(c.text, Math.min(max, left + before));
     if (text.length <= before) return;
+    // 数文字だけの切れ端は意味をなさないので入れない
+    if (text.length < c.text.length && text.length < MIN_PIECE_CHARS) return;
     left -= text.length - before;
     picked.set(c.ord, text);
   };
