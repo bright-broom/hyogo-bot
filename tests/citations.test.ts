@@ -16,8 +16,9 @@ function run(text: string, size: number) {
 describe("createCitationTransform", () => {
   it.each([
     ["番号を題名とリンクに置きかえる", "出典: [資料1]", "出典: [制度 その1](https://a.lg.jp/1.html)"],
-    ["まとめ書き・全角・重複", "出典: 【資料２、資料1】[資料2, 資料2]", "出典: [制度2](https://a.lg.jp/2.html)、[制度 その1](https://a.lg.jp/1.html)[制度2](https://a.lg.jp/2.html)"],
+    ["まとめ書き・全角・重複", "出典: 【資料２、資料1】[資料2, 資料2]", "出典: [制度2](https://a.lg.jp/2.html)、[制度 その1](https://a.lg.jp/1.html)、[制度2](https://a.lg.jp/2.html)"],
     ["モデルが付けた URL は使わず、検索結果のものにする", "[資料2](https://wrong.example/x)", "[制度2](https://a.lg.jp/2.html)"],
+    ["出典の行では、番号だけの書き方も資料の番号とみなす", "[1] 手順\n出典: [1] [2]", "[1] 手順\n出典: [制度 その1](https://a.lg.jp/1.html) [制度2](https://a.lg.jp/2.html)"],
     ["存在しない番号は消す", "出典: [資料9]", "出典: "],
     ["資料にない URL のリンクは文字だけ残す", "[県の案内](https://wrong.example/x)です", "県の案内です"],
     ["資料にない裸の URL は消す", "詳細は https://wrong.example/x を", "詳細は  を"],

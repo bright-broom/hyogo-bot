@@ -1,5 +1,5 @@
 // 検索で見つかったページの並べ替えと、資料として渡す本文の選び方（純粋関数）
-import { asksLocation, normalize } from "./text";
+import { asksLocation, clip, normalize } from "./text";
 
 /** 日本の年度（4 月始まり）を令和の年数で返す */
 export function reiwaFiscalYear(day: string): number {
@@ -85,7 +85,7 @@ export function selectExcerpts(chunks: readonly Chunk[], words: readonly string[
   const take = (c: Chunk | undefined, max = left) => {
     if (!c || left <= 0) return;
     const before = picked.get(c.ord)?.length ?? 0;
-    const text = c.text.slice(0, Math.min(max, left + before));
+    const text = clip(c.text, Math.min(max, left + before));
     if (text.length <= before) return;
     left -= text.length - before;
     picked.set(c.ord, text);

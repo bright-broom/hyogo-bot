@@ -13,7 +13,7 @@
   {"question": "ひょうごで使える子育て支援は？", "urls": ["https://web.pref.hyogo.lg.jp/kk17/ouennnomise.html", "https://web.pref.hyogo.lg.jp/kf11/hw10_000000060.html"], "facts": ["子育て"]},
   {"question": "尼崎でパスポートを申請できる場所は？", "urls": ["https://www.hyogo-passport.jp/main/n_madoguchi.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_056.html"], "facts": ["1-2-316"]},
   {"question": "パスポートの申請窓口の住所と受付時間を教えて", "urls": ["https://www.hyogo-passport.jp/main/n_madoguchi.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_055.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_056.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_057.html", "https://web.pref.hyogo.lg.jp/shisetsu/kurashi/shisetsu_058.html"], "facts": ["御幸通", "1-2-316", "イーグレひめじ", "1598-34"]},
-  {"question": "姫路の県税事務所の住所は？", "urls": ["https://web.pref.hyogo.lg.jp/kk22/kenzei.html", "https://web.pref.hyogo.lg.jp/org/himejikenzei/index.html", "https://web.pref.hyogo.lg.jp/kk22/kenzei09.html"], "facts": ["姫路市北条1丁目98"]},
+  {"question": "姫路の県税事務所の住所は？", "urls": ["https://web.pref.hyogo.lg.jp/kk22/kenzei.html", "https://web.pref.hyogo.lg.jp/org/himejikenzei/index.html", "https://web.pref.hyogo.lg.jp/kk22/kenzei09.html"], "facts": ["北条1丁目98"]},
   {"question": "姫路県税事務所の電話番号は？", "urls": ["https://web.pref.hyogo.lg.jp/kk22/kenzei.html", "https://web.pref.hyogo.lg.jp/org/himejikenzei/index.html", "https://web.pref.hyogo.lg.jp/kk22/kenzei09.html"], "facts": ["姫路"]},
   {"question": "パスポートの手数料はいくら？", "urls": ["https://www.hyogo-passport.jp/main/uketori.html"], "facts": ["円"]},
   {"question": "高齢者の免許更新で必要な講習は？", "urls": ["https://www.police.pref.hyogo.lg.jp/traffic/license/updata/index.htm"], "facts": ["高齢者講習"]},

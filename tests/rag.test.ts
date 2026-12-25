@@ -7,7 +7,7 @@ import { reiwaFiscalYear, scorePage, selectExcerpts } from "@/lib/rag/rank";
 import { type D1Like, type IndexPage, type VectorizeLike, chunkId, ingestPages, requestRecheck } from "@/lib/rag/store";
 import { prioritizeSmallSources, refreshBatch } from "@/lib/rag/refresh";
 import { parseRegistry } from "@/crawler/registry";
-import { asksLocation, chunkText, ftsQuery, keywords, searchQuestion, synonyms, toBigramText } from "@/lib/rag/text";
+import { asksLocation, chunkText, clip, ftsQuery, keywords, searchQuestion, synonyms, toBigramText } from "@/lib/rag/text";
 import { fakeD1 } from "./helpers/d1";
 
 const TODAY = { today: "2026-12-25" };
@@ -275,6 +275,24 @@ describe("refresh", () => {
   });
 });
 
+describe("clip", () => {
+  it("行・文の途中で切らず、数字の途中では絶対に切らない", () => {
+    expect(clip("短い文", 10)).toBe("短い文");
+    expect(clip("姫路 | 北条1丁目98\n次の行です", 13)).toBe("姫路 | 北条1丁目98");
+    expect(clip("一行目\n姫路市北条1丁目98", 12)).toBe("一行目");
+    expect(clip("最初の文です。姫路市北条1丁目98", 15)).toBe("最初の文です。");
+    const line = "架空市北条1丁目98 電話078-281-9112";
+    for (let n = 1; n < line.length; n++) expect(clip(line, n)).not.toMatch(/1丁目9$|\d-?$(?<!98)/);
+  });
+
+  it("長い行を断片に分けても、番地や金額が 2 つに割れない", () => {
+    const text = Array.from({ length: 60 }, (_, i) => `窓口${i}は架空町1丁目${100 + i}`).join("、");
+    const joined = chunkText(text, 100);
+    expect(joined.length).toBeGreaterThan(5);
+    for (let i = 0; i < 60; i++) expect(joined.some((c) => c.includes(`1丁目${100 + i}`))).toBe(true);
+  });
+});
+
 describe("質問の読み取り", () => {
   it("送り仮名を挟む語をまとめ、どのページにもある「兵庫県」は使わない", () => {
     expect(keywords("兵庫県で使える子育て支援は？")).toContain("子育て支援");
@@ -331,9 +349,9 @@ describe("rank", () => {
   });
 
   it("後ろにある関係箇所を選び、飛ばした所に印を入れる", () => {
-    const chunks = [0, 1, 2, 3, 4].map((ord) => ({ ord, text: ord === 3 ? "姫路の窓口は架空町1番地" : `${ord}`.repeat(300) }));
+    const chunks = [0, 1, 2, 3, 4].map((ord) => ({ ord, text: ord === 3 ? "姫路の窓口は架空町1番地" : "あいうえお"[ord].repeat(300) }));
     const got = selectExcerpts(chunks, ["姫路"], 400);
-    expect(got[0]).toBe("0".repeat(200));
+    expect(got[0]).toBe("あ".repeat(200));
     expect(got.slice(1, 3)).toEqual(["（中略）", "姫路の窓口は架空町1番地"]);
     expect(got.join("").replace(/（中略）/g, "").length).toBeLessThanOrEqual(400);
   });
