@@ -4,7 +4,7 @@
 import { placesIn } from "./places";
 import { type Candidate, type Chunk, scorePage, selectExcerpts } from "./rank";
 import { type D1Like, type EmbedderLike, type VectorizeLike, embed } from "./store";
-import { ftsQuery, keywords, synonyms } from "./text";
+import { asksLocation, ftsQuery, keywords, synonyms } from "./text";
 
 export type Source = {
   url: string;
@@ -71,7 +71,9 @@ function parseContact(json: string | null): Source["contact"] {
 }
 
 export async function searchSources(deps: SearchDeps, question: string, opts: SearchOptions): Promise<Source[]> {
-  const { ftsLimit = 40, vectorTopK = 10, maxSources = 4, minVectorScore = 0.45, today, onVectorError } = opts;
+  const { ftsLimit = 40, vectorTopK = 10, minVectorScore = 0.45, today, onVectorError } = opts;
+  // 窓口が複数ある手続きでは、窓口ごとにページが分かれていることが多いので 1 件増やす
+  const maxSources = opts.maxSources ?? (asksLocation(question) ? 5 : 4);
   const [matched, similar] = await Promise.all([
     searchText(deps.db, question, ftsLimit),
     searchMeaning(deps, question, vectorTopK, minVectorScore).catch((err) => {

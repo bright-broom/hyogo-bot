@@ -1,4 +1,5 @@
 // 作りが単純なサイト用の取り出し。本文などの場所を CSS セレクタで指定するだけで済む
+import { clip } from "../../lib/rag/text";
 import { parseHtml } from "../html";
 import { normalizeText, parseJapaneseDate, toPlainText } from "../text";
 import type { Contact, Extractor } from "../types";
@@ -47,7 +48,7 @@ export function createSimpleExtractor(t: SimpleTemplate): Extractor {
     return {
       title,
       breadcrumb: [t.siteName, ...crumbs],
-      text: body && notice ? `【重要なお知らせ】${notice.slice(0, MAX_NOTICE_CHARS)}\n${body}` : body,
+      text: body && notice ? `【重要なお知らせ】${clip(notice, MAX_NOTICE_CHARS)}\n${body}` : body,
       updatedAt,
       contact: t.contact,
       pageId: null,

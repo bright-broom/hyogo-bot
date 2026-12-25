@@ -119,8 +119,24 @@ export function searchQuestion(userMessages: readonly string[], maxTurns = 2): s
 }
 
 /**
+ * 文章を max 文字以内に切る。行の終わり → 文の終わり → 読点や空白の順に、切れのよい所を探す。
+ * 途中で切ると「1丁目98」が「1丁目9」になり、誤った番地や金額が正しい資料として扱われてしまうため、
+ * 切れのよい所がなければ、末尾にかかった数字ごと落とす。
+ */
+export function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, Math.max(0, max));
+  if (text[head.length] === "\n") return head;
+  for (const [mark, least] of [["\n", 0], ["。", 0], ["、", 0.5], [" ", 0.5]] as const) {
+    const at = head.lastIndexOf(mark);
+    if (at > 0 && at >= max * least) return head.slice(0, mark === "。" ? at + 1 : at).trimEnd();
+  }
+  return head.replace(/[0-9０-９][0-9０-９,，.．:：丁目番地号の〜～-]*$/, "").replace(/[\uD800-\uDBFF]$/, "");
+}
+
+/**
  * 本文を検索用の断片に分ける。行（段落）単位でまとめ、maxChars を超えたら区切る。
- * 1 行が長すぎる場合は文字数で切る。
+ * 1 行が長すぎる場合は、文の終わりなど切れのよい所で切る（clip）。
  */
 export function chunkText(text: string, maxChars = 500): string[] {
   const chunks: string[] = [];
@@ -134,8 +150,11 @@ export function chunkText(text: string, maxChars = 500): string[] {
     if (!l) continue;
     if ([...l].length > maxChars) {
       flush();
-      const chars = [...l];
-      for (let i = 0; i < chars.length; i += maxChars) chunks.push(chars.slice(i, i + maxChars).join(""));
+      for (let rest = l; rest; ) {
+        const piece = clip(rest, maxChars) || rest.slice(0, maxChars);
+        chunks.push(piece);
+        rest = rest.slice(piece.length).trimStart();
+      }
       continue;
     }
     if ([...cur].length + [...l].length + 1 > maxChars) flush();
