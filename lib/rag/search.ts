@@ -4,7 +4,7 @@
 import { placesIn } from "./places";
 import { type Candidate, type Chunk, scorePage, selectExcerpts } from "./rank";
 import { type D1Like, type EmbedderLike, type VectorizeLike, embed } from "./store";
-import { asksLocation, ftsQuery, keywords, synonyms } from "./text";
+import { asksLocation, ftsQuery, ftsQueryAll, keywords, synonyms } from "./text";
 
 export type Source = {
   url: string;
@@ -22,7 +22,7 @@ const RRF_K = 60;
 /** 資料ごとの本文の長さ（上位ほど長く）。合計がそのまま毎回の入力トークンになる */
 const EXCERPT_CHARS = [2000, 1200, 1000, 800];
 /** 1 ページから読む断片の上限（長大なページで D1 の読み取り量が増えすぎないように） */
-const MAX_CHUNKS_PER_PAGE = 40;
+const MAX_CHUNKS_PER_PAGE = 80;
 
 export type SearchDeps = { db: D1Like; vectorize?: VectorizeLike; ai?: EmbedderLike };
 export type SearchOptions = {
@@ -36,11 +36,13 @@ export type SearchOptions = {
   onVectorError?: (err: unknown) => void;
 };
 
+/** 順位を点数にする（Reciprocal Rank Fusion） */
+const rankScores = (urls: readonly string[]) => new Map(urls.map((url, i) => [url, 1 / (RRF_K + i + 1)]));
+
 const placeholders = (n: number) => Array.from({ length: n }, (_, i) => `?${i + 1}`).join(", ");
 
 /** 全文検索（bigram のフレーズ検索。語の一致に強い）。順位順の URL と、当たった断片の本文 */
-async function searchText(db: D1Like, question: string, limit: number): Promise<Map<string, string>> {
-  const match = ftsQuery(question);
+async function searchText(db: D1Like, match: string | null, limit: number): Promise<Map<string, string>> {
   const byUrl = new Map<string, string>();
   if (!match) return byUrl;
   const { results } = await db
@@ -74,19 +76,23 @@ export async function searchSources(deps: SearchDeps, question: string, opts: Se
   const { ftsLimit = 40, vectorTopK = 10, minVectorScore = 0.45, today, onVectorError } = opts;
   // 窓口が複数ある手続きでは、窓口ごとにページが分かれていることが多いので 1 件増やす
   const maxSources = opts.maxSources ?? (asksLocation(question) ? 5 : 4);
-  const [matched, similar] = await Promise.all([
-    searchText(deps.db, question, ftsLimit),
+  const [anyWord, allWords, similar] = await Promise.all([
+    searchText(deps.db, ftsQuery(question), ftsLimit),
+    searchText(deps.db, ftsQueryAll(question), ftsLimit / 2),
     searchMeaning(deps, question, vectorTopK, minVectorScore).catch((err) => {
       onVectorError?.(err);
       return [];
     }),
   ]);
 
-  const base = new Map<string, number>();
-  for (const ranking of [[...matched.keys()], similar]) {
-    ranking.forEach((url, i) => base.set(url, (base.get(url) ?? 0) + 1 / (RRF_K + i + 1)));
-  }
+  // 全文検索の 2 つの式は同じ語を見ているので、足さずに良い方の順位を使う（足すと意味検索より重くなりすぎる）
+  const text = rankScores([...anyWord.keys()]);
+  for (const [url, score] of rankScores([...allWords.keys()])) text.set(url, Math.max(score, text.get(url) ?? 0));
+  const base = rankScores(similar);
+  for (const [url, score] of text) base.set(url, score + (base.get(url) ?? 0));
   if (base.size === 0) return [];
+
+  const matched = (url: string) => [anyWord.get(url), allWords.get(url)].filter(Boolean).join("\n");
 
   const urls = [...base.keys()];
   const { results: pages } = await deps.db
@@ -101,7 +107,7 @@ export async function searchSources(deps: SearchDeps, question: string, opts: Se
     breadcrumb: p.breadcrumb,
     updatedAt: p.updated_at,
     kind: p.kind,
-    matched: matched.get(p.url) ?? "",
+    matched: matched(p.url),
     base: base.get(p.url)!,
   });
   const top = pages

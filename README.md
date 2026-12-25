@@ -267,6 +267,7 @@ tests/                   Vitest のユニットテスト
 npm run check   # 型チェック（tsc）＋ユニットテスト（Vitest）
 npm test        # テストだけ
 npm run bench:retrieval -- data/pages/hyogo-pref.jsonl   # 検索の評価（LLM は使わない。先に npm run crawl が必要）
+FTS_LIMIT=8 npm run bench:retrieval   # 候補を減らし、ページ数の多い本番に近い条件で測る
 ```
 
 ```mermaid

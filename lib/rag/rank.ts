@@ -73,6 +73,21 @@ export type Chunk = { ord: number; text: string };
 const LEAD_CHARS = 200;
 const OMITTED = "（中略）";
 
+/** 見出しらしい短い行から、番号や記号を除いたもの（「4. 申込資格」→「申込資格」） */
+function headings(text: string): string[] {
+  return normalize(text)
+    .split("\n")
+    .filter((l) => l.length <= 30)
+    .map((l) => l.replace(/^[\s\d.()（）・■○◎●【〇ア-オ]+/, "").replace(/[\s】:]+$/, ""));
+}
+
+/** 断片が質問にどれだけ関係するか。語が見出しになっている断片は、その説明が続くので優先する */
+function relevance(text: string, words: readonly string[]): number {
+  const hit = coverage(text, words);
+  const lines = headings(text);
+  return hit > 0 && words.some((w) => lines.includes(w)) ? hit + 0.5 : hit;
+}
+
 /**
  * 1 ページの断片から、質問に関係するところを budget 文字まで選ぶ。
  * 関係の深い断片とその続きを優先し、残りは冒頭から埋めて、元の順番に並べて返す。
@@ -92,7 +107,7 @@ export function selectExcerpts(chunks: readonly Chunk[], words: readonly string[
   };
   take(sorted[0], LEAD_CHARS);
   const ranked = sorted
-    .map((c, i) => ({ c, i, hit: coverage(c.text, words) }))
+    .map((c, i) => ({ c, i, hit: relevance(c.text, words) }))
     .filter((x) => x.hit > 0)
     .sort((a, b) => b.hit - a.hit || a.i - b.i);
   for (const { c, i } of ranked) {

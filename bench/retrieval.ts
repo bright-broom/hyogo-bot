@@ -22,6 +22,8 @@ async function main() {
     if (r) records.set(r.url, r);
   }
 
+  // 本番はページ数が 10 倍ほど多く、よくある語で候補が埋まりやすい。候補の数を減らして、その状況に近づけて測れるようにする
+  const ftsLimit = Number(process.env.FTS_LIMIT ?? 40);
   const db = fakeD1();
   await ingestPages({ db }, [...records.values()].map((r) => ({ ...r, chunks: chunkText(r.text), vector: false })));
   console.log(`${records.size} ページで評価`);
@@ -31,7 +33,7 @@ async function main() {
   let complete = 0;
   let chars = 0;
   for (const c of cases) {
-    const found = await searchSources({ db }, c.question, { today: dayJst() });
+    const found = await searchSources({ db }, c.question, { today: dayJst(), ftsLimit });
     const text = formatSources(found);
     const rank = found.findIndex((s) => c.urls.includes(s.url)) + 1;
     const missing = c.facts.filter((f) => !text.includes(f));

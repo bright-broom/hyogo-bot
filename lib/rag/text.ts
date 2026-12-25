@@ -61,6 +61,8 @@ const SYNONYMS: readonly (readonly [RegExp, readonly string[]])[] = [
   [/県庁/, ["兵庫県ホームページの概要", "代表"]],
   [/人口/, ["推計人口"]],
   [/時給/, ["最低賃金"]],
+  [/申し?込/, ["申込", "申込方法", "募集"]],
+  [/条件|資格|入れる|対象/, ["申込資格", "対象"]],
   // 「円」は検索では使われず（1 文字のため）、金額の載った断片を選ぶのに効く
   [/いくら|料金|手数料|費用|金額/, ["手数料", "円"]],
 ];
@@ -78,7 +80,10 @@ const MAX_KEYWORDS = 10;
 export function keywords(question: string): string[] {
   const words = new Set<string>();
   for (const r of runs(question)) {
-    for (const m of r.matchAll(COMPOUND)) words.add(m[1]);
+    for (const [, w] of r.matchAll(COMPOUND)) {
+      // 「申し込み方法」の「込み方法」のように、よくある言い回しで終わるものは語とみなさない
+      if (!STOP.has(w.split(/\p{Script=Hiragana}+/u).at(-1)!)) words.add(w);
+    }
     for (const w of r.split(/[\p{Script=Hiragana}]+/u)) if ([...w].length >= 2) words.add(w);
   }
   const specific = [...words].filter((w) => !STOP.has(w) && !TOO_COMMON.has(w));
@@ -97,14 +102,34 @@ export function synonyms(question: string): string[] {
   return [...new Set(SYNONYMS.filter(([re]) => re.test(q)).flatMap(([, words]) => words))];
 }
 
+/** 1 語を bigram のフレーズにする */
+const phrase = (w: string) => `"${toBigramText(w).replace(/"/g, "")}"`;
+
 /**
  * FTS5 の MATCH に渡す式を作る。語ごとに bigram のフレーズにして OR でつなぐ。
  * 語がなければ null（全文検索はしない）。利用者の入力はフレーズ内に入れるので演算子として解釈されない。
  */
 export function ftsQuery(question: string): string | null {
   const words = new Set([...keywords(question), ...synonyms(question)]);
-  const phrases = [...words].map((w) => `"${toBigramText(w).replace(/"/g, "")}"`);
+  const phrases = [...words].map(phrase);
   return phrases.length ? phrases.join(" OR ") : null;
+}
+
+// 何について聞いているかではなく、何を知りたいかを表す語。どのページにも出てくるので、絞り込みの条件にはしない
+const ATTRIBUTES = new Set(["電話番号", "電話", "住所", "連絡先", "場所", "窓口", "所在地", "受付時間", "時間", "金額"]);
+
+/**
+ * 質問の語がすべてそろう断片だけを探す式。語が 2 つ以上あるときだけ使う（なければ null）。
+ * ftsQuery（どれかの語）だけだと、「申し込み」のようにどこにでもある語のページに埋もれる
+ * （本番では「県営住宅の申し込み方法」の正しいページが 18 番目だった。この式なら 1 番目）。
+ */
+export function ftsQueryAll(question: string): string | null {
+  const groups = keywords(question)
+    .filter((w) => !ATTRIBUTES.has(w))
+    // 「子育て支援」と「子育」「支援」のように、長い語に含まれる語は重ねて条件にしない
+    .filter((w, _, all) => !all.some((x) => x !== w && x.includes(w)))
+    .map((w) => [...new Set([w, ...synonyms(w)])].map(phrase).join(" OR "));
+  return groups.length >= 2 ? groups.map((g) => `(${g})`).join(" AND ") : null;
 }
 
 /** 検索に使う質問文。最後の質問だけで語が足りなければ、前の質問も足して話の流れを拾う */
