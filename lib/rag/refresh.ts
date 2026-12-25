@@ -35,6 +35,13 @@ type StateRow = {
   has_vector: number | null;
 };
 
+/**
+ * 未確認の URL の checked_at。先に取りに行くもの（起点と、ページ数の少ない情報源）を負の値にして列の先頭に置く。
+ * 県庁サイトの未確認が何千件もあるとき、足したばかりの情報源が最後尾で待たされるのを防ぐ。
+ */
+const UNVISITED_FIRST = -1;
+const UNVISITED = 0;
+
 type Get = (url: string, cond: Conditional) => Promise<FetchResult>;
 
 export type RefreshDeps = {
@@ -70,7 +77,7 @@ async function pickRows(db: D1Like, limit: number): Promise<StateRow[]> {
       .bind(n)
       .all<StateRow>();
   const [{ results: fresh }, { results: known }] = await Promise.all([
-    select("s.checked_at = 0", limit),
+    select("s.checked_at <= 0", limit),
     select("s.checked_at > 0", limit),
   ]);
   // 新しい URL 1 件 → 古いページ → 余った分をほかの新しい URL に
@@ -84,8 +91,10 @@ function seedStatement(db: D1Like, sources: Source[]): D1Statement | null {
   // 値は JSON 1 つで渡す（D1 はパラメータ数に上限がある）
   return db
     .prepare(
-      `INSERT OR IGNORE INTO crawl_state (url, source_id, checked_at)
-       SELECT json_extract(value, '$.url'), json_extract(value, '$.id'), 0 FROM json_each(?1)`,
+      // 「WHERE true」は、SELECT からの INSERT で ON CONFLICT を使うときに SQLite の構文上必要
+      `INSERT INTO crawl_state (url, source_id, checked_at)
+       SELECT json_extract(value, '$.url'), json_extract(value, '$.id'), ${UNVISITED_FIRST} FROM json_each(?1) WHERE true
+       ON CONFLICT(url) DO UPDATE SET checked_at = ${UNVISITED_FIRST} WHERE checked_at = ${UNVISITED}`,
     )
     .bind(JSON.stringify(seeds));
 }
@@ -143,8 +152,8 @@ export async function refreshBatch(
     if (urls.length === 0) return;
     statements.push(
       db
-        .prepare("INSERT OR IGNORE INTO crawl_state (url, source_id, checked_at) SELECT value, ?2, 0 FROM json_each(?1)")
-        .bind(JSON.stringify(urls), source.id),
+        .prepare("INSERT OR IGNORE INTO crawl_state (url, source_id, checked_at) SELECT value, ?2, ?3 FROM json_each(?1)")
+        .bind(JSON.stringify(urls), source.id, source.semantic ? UNVISITED_FIRST : UNVISITED),
     );
   };
   /** 検索結果から外す。keepUrl なら URL は確認済みとして覚えておく（忘れると、リンクからまた見つけて何度も取りに行くため） */
