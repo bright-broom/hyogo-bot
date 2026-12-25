@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { systemPrompt } from "@/lib/chat/prompts";
 import { formatSources, searchSources } from "@/lib/rag/search";
+import { placesIn } from "@/lib/rag/places";
 import { reiwaFiscalYear, scorePage, selectExcerpts } from "@/lib/rag/rank";
 import { type D1Like, type IndexPage, type VectorizeLike, chunkId, ingestPages, requestRecheck } from "@/lib/rag/store";
 import { refreshBatch } from "@/lib/rag/refresh";
@@ -286,7 +287,7 @@ describe("質問の読み取り", () => {
 });
 
 describe("rank", () => {
-  const ctx = { question: "不妊治療の助成", words: ["不妊治療", "助成"], today: "2026-12-25" };
+  const ctx = { question: "不妊治療の助成", words: ["不妊治療", "助成"], places: [], today: "2026-12-25" };
   const c = { title: "", breadcrumb: "", updatedAt: "2026-04-01", kind: "article", matched: "", base: 1 };
 
   it("年度は 4 月始まり", () => {
@@ -300,6 +301,13 @@ describe("rank", () => {
     const current = { ...c, title: "令和8年度不妊治療助成" };
     expect(scorePage(last, ctx)).toBeLessThan(scorePage(current, ctx));
     expect(scorePage(last, { ...ctx, question: "令和7年度の不妊治療の助成" })).toBe(scorePage(current, ctx));
+  });
+
+  it("質問に地名があれば、その地名が出てくるページを上げる", () => {
+    const places = placesIn("尼崎市で申請できる場所は？");
+    expect(places).toEqual(["尼崎"]);
+    expect(placesIn("丹波篠山市の窓口")).toEqual(["丹波篠山"]);
+    expect(scorePage({ ...c, matched: "尼崎出張所" }, { ...ctx, places })).toBeGreaterThan(scorePage({ ...c, matched: "申請のご案内" }, { ...ctx, places }));
   });
 
   it("一覧ページ・長く更新されていないページを下げる", () => {

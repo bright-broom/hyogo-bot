@@ -38,11 +38,14 @@ export type Candidate = {
  * ページの点数。順位の点に、次の補正をかける:
  * - 質問の語をどれだけ含むか（とくにページ名に含むか）
  * - ページ名の年度が過ぎている（「令和7年度〇〇の募集」など）・何年も更新されていないなら下げる
+ * - 質問に地名があるのに、その地名が出てこないページを下げる（「尼崎で申請できる場所」に、場所の載っていないページを返さない）
  * - 分類の一覧ページは中身が薄いので下げる
  */
-export function scorePage(c: Candidate, ctx: { question: string; words: readonly string[]; today: string }): number {
+export function scorePage(c: Candidate, ctx: { question: string; words: readonly string[]; places: readonly string[]; today: string }): number {
   let score = c.base;
-  score *= 0.4 + coverage(`${c.title}\n${c.breadcrumb}\n${c.matched}`, ctx.words);
+  const text = `${c.title}\n${c.breadcrumb}\n${c.matched}`;
+  score *= 0.4 + coverage(text, ctx.words);
+  if (ctx.places.length) score *= 0.4 + 0.6 * coverage(text, ctx.places);
   // パンくずの末尾は、ページ名より具体的なことがある（「旅券事務所」に対して「旅券事務所（申請窓口）」）
   score *= 1 + coverage(`${c.title}\n${c.breadcrumb.split(" > ").at(-1)}`, ctx.words);
   if (c.kind === "listing") score *= 0.75;

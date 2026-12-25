@@ -10,5 +10,8 @@
   { "question": "運転免許の更新はどこでできる？", "urls": ["https://www.police.pref.hyogo.lg.jp/traffic/license/updata/index.htm"], "facts": ["予約"] },
   { "question": "高校の授業料の支援はある？", "urls": ["https://web.pref.hyogo.lg.jp/org/shigakukyoiku/index.html"], "facts": ["就学支援金"] },
   { "question": "はばタンPay+はいつまで使える？", "urls": ["https://web.pref.hyogo.lg.jp/sr07/habatanpay6.html"], "facts": ["2月28日"] },
-  { "question": "ひょうごで使える子育て支援は？", "urls": ["https://web.pref.hyogo.lg.jp/kk17/ouennnomise.html", "https://web.pref.hyogo.lg.jp/kf11/hw10_000000060.html"], "facts": ["子育て"] }
+  { "question": "ひょうごで使える子育て支援は？", "urls": ["https://web.pref.hyogo.lg.jp/kk17/ouennnomise.html", "https://web.pref.hyogo.lg.jp/kf11/hw10_000000060.html"], "facts": ["子育て"] },
+  { "question": "尼崎でパスポートを申請できる場所は？", "urls": ["https://www.hyogo-passport.jp/main/n_madoguchi.html"], "facts": ["1-2-316"] },
+  { "question": "パスポートの申請窓口の住所と受付時間を教えて", "urls": ["https://www.hyogo-passport.jp/main/n_madoguchi.html"], "facts": ["御幸通", "1-2-316", "イーグレひめじ", "1598-34"] },
+  { "question": "姫路の県税事務所の住所は？", "urls": ["https://web.pref.hyogo.lg.jp/kk22/kenzei.html"], "facts": ["姫路市北条1丁目98"] }
 ]

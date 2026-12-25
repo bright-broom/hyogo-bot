@@ -51,6 +51,7 @@ npm run crawl -- --source hyogo-pref              # 全件（1 秒に 1 回の�
 - 質問が来たら両方で探し、順位を混ぜたうえで、語の一致・年度の新しさ・ページの種類で並べ直す（`lib/rag/rank.ts`）。上位 4 ページから質問に関係する部分を選び、「資料」としてプロンプトに入れる（`lib/rag/search.ts`）。資料がなければ推測せず窓口を案内させる
 - 話し言葉と公式ページの言葉の違い（引っ越し → 転入・転出など）は `lib/rag/text.ts` の `SYNONYMS` で補う
 - 出典は、モデルに「[資料1]」と番号だけを書かせ、題名と URL はプログラムが検索結果から付ける。モデルが書いた URL は、資料にあるものだけを残す（`lib/chat/citations.ts`）
+- 番地・電話番号・金額は、回答を流しながら資料と照合する（`lib/chat/numbers.ts`）。資料にない数字は「公式ページでご確認ください」に置きかえ、地名が同じで 1 文字違いの番地が資料に 1 つだけあれば、それに直す。件数は `chat.completed` ログの `numbersCorrected` / `numbersWithheld` で分かる
 
 取り込みの流れ:
 
@@ -235,6 +236,8 @@ lib/
     sse.ts               LLM の SSE 応答 → 本文テキストのストリーム（出典の付与）
     domains.ts           検索・出典に使ってよいドメインの判定
     blocked.ts           回答しない話題
+    numbers.ts           番地・電話番号・金額を資料と照合する
+    transform.ts         回答を流す前の書きかえの共通の型
     citations.ts         出典の番号を、検索結果の題名とリンクに置きかえる
     log.ts               構造化ログ（JSON 1 行。利用者の入力は出さない）
     cache.ts             1 問目の回答キャッシュ（Cloudflare Cache API）
@@ -246,6 +249,7 @@ lib/
   furigana-core.ts       振り仮名の付与ロジック
   rag/
     search.ts            資料の検索（全文検索 + 意味検索）とプロンプト用の整形
+    places.ts            県内の市町と地域の名前
     rank.ts              ページの並べ替えと、資料に入れる本文の選び方（純粋関数）
     text.ts              検索語・同義語・bigram・本文の分割（純粋関数）
     store.ts             索引（D1・Vectorize）への読み書き
