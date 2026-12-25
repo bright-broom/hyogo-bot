@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import { getExtractor } from "./extract";
 import { createFetcher, fetchText } from "./fetcher";
 import { extractLinks } from "./links";
-import { toRecord } from "./record";
+import { isCurrentHash, isIndexable, toRecord } from "./record";
 import { parseRegistry } from "./registry";
 import { filterUrls, isSitemapIndex, parseSitemapLocs } from "./sitemap";
 import type { PageRecord, Source } from "./types";
@@ -124,7 +124,9 @@ async function main() {
     visited++;
     seen.add(url);
     const prev = previous.get(url);
-    const r = await get(url, { etag: prev?.etag, lastModified: prev?.lastModified });
+    // 取り出し方が古い版のページは、変わっていなくても取り直す
+    const cond = prev && isCurrentHash(prev.contentHash) ? { etag: prev.etag, lastModified: prev.lastModified } : {};
+    const r = await get(url, cond);
     if (r.status === "not-modified" && prev) {
       // 変わっていないページはリンクをたどれない（HTML がない）が、前回の起点に含めているので取りこぼさない
       records.set(url, prev);
@@ -134,8 +136,8 @@ async function main() {
       const links = extractLinks(r.html, url, source);
       addLinks(links);
       const page = extract(r.html, url);
-      if (page) {
-        const rec = toRecord(page, { url, source, fetchedAt: new Date(), etag: r.etag, lastModified: r.lastModified });
+      if (page && isIndexable(page)) {
+        const rec = await toRecord(page, { url, source, fetchedAt: new Date(), etag: r.etag, lastModified: r.lastModified });
         records.set(url, rec);
         stats.ok++;
         record({ u: url, s: "ok", l: links, r: rec });
@@ -143,6 +145,11 @@ async function main() {
         stats.empty++;
         record({ u: url, s: "empty", l: links });
       }
+    } else if (r.status === "moved") {
+      const links = filterUrls([r.url], source);
+      addLinks(links);
+      stats.skipped++;
+      record({ u: url, s: "skipped", l: links });
     } else if (r.status === "skipped" || r.status === "not-modified") {
       // 404 などは前回のレコードも捨てる（ページが消えた）
       stats.skipped++;

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { extractHyogoPref, MIN_TEXT_CHARS } from "@/crawler/extract/hyogo-pref";
+import { extractHyogoPref } from "@/crawler/extract/hyogo-pref";
+import { extractHyogoPassport, extractHyogoPolice } from "@/crawler/extract/simple";
+import { isIndexable, MIN_TEXT_CHARS } from "@/crawler/record";
 import { getExtractor } from "@/crawler/extract";
 
 // 県の CMS テンプレートの作りだけを真似た見本（文章は架空。県のページの本文は使わない）
@@ -70,8 +72,20 @@ describe("extractHyogoPref", () => {
     });
   });
 
-  it(`本文が ${MIN_TEXT_CHARS} 字未満の目次ページは対象外（null）`, () => {
-    expect(extractHyogoPref(page(`<ul><li><a href="/a.html">リンク</a></li></ul>`), "https://x")).toBeNull();
+  it(`本文が ${MIN_TEXT_CHARS} 字未満の目次ページは検索対象にしない`, () => {
+    expect(extractHyogoPref(page(`<ul><li><a href="/a.html">リンク</a></li></ul>`), "https://x")!).toSatisfy((p: { text: string }) => !isIndexable(p));
+    expect(isIndexable(extractHyogoPref(page(BODY), "https://x")!)).toBe(true);
+  });
+
+  it("閉じタグが漏れていても本文を読める", () => {
+    const p = extractHyogoPref(page(`${BODY}<table><tr><td>閉じていない表`), "https://x")!;
+    expect(p.text).toContain("架空の条件を満たす方");
+  });
+
+  it("#title がなく h1 が節の見出しなら、ページ名は og:title から取る", () => {
+    const p = extractHyogoPref(page(BODY).replace('<div id="title"><h1>テスト制度のご案内</h1></div>', "<h1>概要</h1>"), "https://x")!;
+    expect(p.title).toBe("テスト制度のご案内");
+    expect(p.text).toContain("概要");
   });
 
   it("本文の領域がないページは null", () => {
@@ -91,12 +105,28 @@ describe("extractHyogoPref", () => {
   });
 
   it("分類ページ（#tmp_idx_*）は listing。#title がなく h1 が直下でも本文に入れない", () => {
-    const html = page("").replace('<div id="title"><h1>テスト制度のご案内</h1></div>', `<h1>テスト分類</h1><p>テスト分類の説明文です。架空の情報を掲載しています。</p>
+    const html = page("").replace('content="テスト制度のご案内"', 'content="テスト分類"').replace('<div id="title"><h1>テスト制度のご案内</h1></div>', `<h1>テスト分類</h1><p>テスト分類の説明文です。架空の情報を掲載しています。</p>
       <div id="tmp_idx_2"><div class="idx_2_box"><p><a href="/x/cate3_1.html">子の分類</a></p><p>子の分類について、架空の説明を長めに掲載しています。</p></div></div>`);
     const p = extractHyogoPref(html, "https://x")!;
     expect(p.title).toBe("テスト分類");
     expect(p.text).not.toContain("テスト分類\n");
     expect(p.kind).toBe("listing");
+  });
+
+  it("旅券事務所: 全ページ共通のお知らせを本文の先頭に付け、フッターは含めない", () => {
+    const p = extractHyogoPassport(
+      `<div class="newsheader">架空の理由でオンライン申請を停止しています。</div><div class="pico_breadcrumbs"><a>トップページ</a> &gt; 旅券情報 &gt; 窓口</div>
+       <div class="pico_body"><div class="pico_print_icon">印刷する</div><h1>窓口のご案内</h1><p>架空の住所です。</p><div id="sitemap">サイトマップ</div></div>`,
+      "https://www.hyogo-passport.jp/main/x.html",
+    )!;
+    expect(p.title).toBe("窓口のご案内");
+    expect(p.breadcrumb).toEqual(["兵庫県旅券事務所（パスポート）", "旅券情報", "窓口"]);
+    expect(p.text).toBe("【重要なお知らせ】架空の理由でオンライン申請を停止しています。\n架空の住所です。");
+  });
+
+  it("県警: 見出しをページ名にし、案内用のメニューは除く", () => {
+    const p = extractHyogoPolice(`<ol id="breadcrumb"><li>ホーム</li>\n<li>免許・交通</li></ol><main><nav>メニュー</nav><h2>更新手続き</h2><p>架空の案内です。</p></main>`, "https://x/")!;
+    expect(p).toMatchObject({ title: "更新手続き", breadcrumb: ["兵庫県警察", "免許・交通"], text: "架空の案内です。" });
   });
 
   it("台帳の名前から取り出し関数を引ける。未登録ならエラー", () => {

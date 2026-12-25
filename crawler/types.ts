@@ -26,6 +26,8 @@ export type Source = {
   extractor: string;
   /** 1 リクエストごとの間隔（ミリ秒） */
   intervalMs: number;
+  /** 定期更新で見つけた新しいページも意味検索に入れるか（ページ数の少ないサイト向け。無料枠の容量を使うため） */
+  semantic: boolean;
   enabled: boolean;
 };
 
@@ -61,11 +63,11 @@ export type PageRecord = ExtractedPage & {
   jurisdiction: Source["jurisdiction"];
   /** 取得日時（ISO 8601） */
   fetchedAt: string;
-  /** 本文の SHA-256（変更検知用） */
+  /** 変更検知用のハッシュ（crawler/record.ts の contentHashOf） */
   contentHash: string;
   etag: string | null;
   lastModified: string | null;
 };
 
-/** ページの取り出し関数。対象外のページ（本文が空など）は null を返す */
+/** ページの取り出し関数。想定した作りのページでなければ null（中身が短いだけのページは返し、isIndexable で判定する） */
 export type Extractor = (html: string, url: string) => ExtractedPage | null;

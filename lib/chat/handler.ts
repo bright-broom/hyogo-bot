@@ -4,6 +4,7 @@
 // 入口（routes/api/chat.ts）は Cloudflare のバインディングと waitUntil を渡すだけ。
 import { BLOCKED_REPLY, mentionsBlockedTopic } from "@/lib/chat/blocked";
 import { type AnswerCache, cacheKey, createEdgeCache, dayJst, isCacheable, noopCache } from "@/lib/chat/cache";
+import { createCitationTransform } from "@/lib/chat/citations";
 import { loadConfig } from "@/lib/chat/config";
 import { isAllowedUrl, safeCitationUrl } from "@/lib/chat/domains";
 import { RateLimiter, clientIp, isCrossSite } from "@/lib/chat/guard";
@@ -13,9 +14,10 @@ import { errorSummary, log } from "@/lib/chat/log";
 import { PROMPT_VERSION, systemPrompt, todayJst } from "@/lib/chat/prompts";
 import { parseChatRequest } from "@/lib/chat/request";
 import { toTextStream } from "@/lib/chat/sse";
-import type { ModelMessage } from "@/lib/chat/types";
+import type { ChatMessage, Mode, ModelMessage } from "@/lib/chat/types";
 import { type Source, formatSources, searchSources } from "@/lib/rag/search";
-import type { D1Like, EmbedderLike, VectorizeLike } from "@/lib/rag/store";
+import { type D1Like, type EmbedderLike, type VectorizeLike, requestRecheck } from "@/lib/rag/store";
+import { searchQuestion } from "@/lib/rag/text";
 
 /** 入口から渡す Cloudflare 側の情報 */
 export type ChatDeps = {
@@ -69,6 +71,26 @@ async function readJson(req: Request, maxBytes: number): Promise<{ ok: true; val
   }
 }
 
+/** 兵庫県の公式サイトから関係する資料を探す。失敗しても回答は続ける（資料なしの扱い） */
+async function findSources(deps: ChatDeps, db: D1Like, messages: readonly ChatMessage[], mode: Mode): Promise<Source[]> {
+  const asked = messages.filter((m) => m.role === "user").map((m) => m.content);
+  try {
+    // 支援制度モードは一問一答で 1 回の返事が短いので、多めにさかのぼる
+    const question = searchQuestion(asked, mode === "support" ? 4 : 2);
+    const found = await searchSources({ db, vectorize: deps.vectorize, ai: deps.ai as EmbedderLike | undefined }, question, {
+      today: dayJst(),
+      onVectorError: (err) => log.warn("chat.vector_error", { error: errorSummary(err) }),
+    });
+    deps.waitUntil(
+      requestRecheck(db, found.map((s) => s.url)).catch((err) => log.warn("chat.recheck_error", { error: errorSummary(err) })),
+    );
+    return found;
+  } catch (err) {
+    log.error("chat.search_error", { error: errorSummary(err) });
+    return [];
+  }
+}
+
 export async function handleChat(req: Request, deps: ChatDeps): Promise<Response> {
   const config = loadConfig(stringEnv(deps.env));
   const waitUntil = deps.waitUntil;
@@ -118,20 +140,8 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
     }
   }
 
-  // 兵庫県の公式サイトから関係する資料を探す（直近の質問 2 件を使い、話の流れを拾う）
-  let sources: string | null | undefined;
-  let found: Source[] = [];
-  if (deps.db) {
-    const question = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join("\n");
-    try {
-      found = await searchSources({ db: deps.db, vectorize: deps.vectorize, ai: deps.ai as EmbedderLike | undefined }, question);
-      sources = found.length ? formatSources(found) : null;
-    } catch (err) {
-      // 検索が失敗しても回答は続ける（資料なしの扱い）
-      log.error("chat.search_error", { error: errorSummary(err) });
-      sources = null;
-    }
-  }
+  // 検索できない環境（D1 なし）では undefined、見つからなければ空の配列
+  const found = deps.db ? await findSources(deps, deps.db, messages, mode) : undefined;
 
   const modelMessages: ModelMessage[] = [
     {
@@ -140,7 +150,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         webSearch: provider.webSearch,
         allowedDomains: config.allowedDomains,
         today: todayJst(),
-        sources,
+        sources: found && (found.length ? formatSources(found) : null),
       }),
     },
     ...messages,
@@ -163,6 +173,8 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
   }
 
   const stream = toTextStream(upstream, {
+    // Web 検索を使うときは、出典はモデルが検索結果から付ける
+    transform: found && !provider.webSearch ? createCitationTransform(found) : undefined,
     // 念のため許可ドメイン以外の出典は表示しない
     acceptCitation: (url) => {
       const safe = safeCitationUrl(url);
@@ -179,7 +191,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         failed,
         chars: text.length,
         historyMessages: messages.length,
-        sources: found.length,
+        sources: found?.length ?? 0,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
       });

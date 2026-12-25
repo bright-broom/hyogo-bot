@@ -8,8 +8,72 @@ const BLOCK = new Set([
 ]);
 const SKIP = new Set(["script", "style", "noscript", "template", "button", "input", "select", "textarea", "iframe"]);
 
+/** これより長いセルを含む表は、レイアウト目的とみなして 1 行にまとめない */
+const MAX_CELL_CHARS = 200;
+
+const tagOf = (node: Node) => (node.nodeType === 1 ? ((node as HTMLElement).rawTagName?.toLowerCase() ?? "") : "");
+const spanOf = (cell: HTMLElement, name: string) => Math.min(100, Math.max(1, Number.parseInt(cell.getAttribute(name) ?? "1", 10) || 1));
+
+/**
+ * データの表を「1 行 = 1 レコード」の文字列にする（セルは「 | 」区切り）。
+ * セルごとに改行すると、どの金額・電話番号がどの行のものか分からなくなり、回答で取り違えるため。
+ * 縦に結合されたセル（rowspan）は、下の行にも同じ値を入れる。
+ * 入れ子の表や長文のセルがある表（レイアウト用）は null。
+ */
+function tableToLines(table: HTMLElement, options: PlainTextOptions): string | null {
+  if (table.querySelector("table")) return null;
+  const lines: string[] = [];
+  const caption = table.querySelector("caption");
+  if (caption) lines.push(toPlainText(caption, options));
+  /** 列番号 → 上の行から続く結合セル */
+  const carried = new Map<number, { text: string; rows: number }>();
+  for (const tr of table.querySelectorAll("tr")) {
+    const row: string[] = [];
+    let col = 0;
+    const takeCarried = () => {
+      for (let c = carried.get(col); c; c = carried.get(col)) {
+        row.push(c.text);
+        if (--c.rows === 0) carried.delete(col);
+        col++;
+      }
+    };
+    for (const cell of tr.childNodes) {
+      if (!["td", "th"].includes(tagOf(cell))) continue;
+      const el = cell as HTMLElement;
+      takeCarried();
+      const text = toPlainText(el, options).replace(/\n/g, " ");
+      if (text.length > MAX_CELL_CHARS) return null;
+      row.push(text);
+      const rows = spanOf(el, "rowspan") - 1;
+      if (rows > 0) carried.set(col, { text, rows });
+      col += spanOf(el, "colspan");
+    }
+    takeCarried();
+    const line = row.filter(Boolean).join(" | ");
+    if (line) lines.push(line);
+  }
+  return lines.join("\n");
+}
+
+export type PlainTextOptions = {
+  /** 指定すると、ほかのサイトへのリンクに URL を添える（「詳しくはこちら」の行き先を案内できるように） */
+  baseUrl?: string;
+};
+
+/** ほかのサイトの HTML ページへのリンクなら、その URL */
+function externalHref(a: HTMLElement, baseUrl: string): string | null {
+  const href = a.getAttribute("href")?.trim() ?? "";
+  if (!/^https?:\/\//i.test(href) || /\.(pdf|docx?|xlsx?|zip)$/i.test(href) || href.length > 200) return null;
+  try {
+    const url = new URL(href);
+    return url.hostname === new URL(baseUrl).hostname ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+
 /** 要素の中身を、ブロック要素ごとに改行したプレーンテキストにする */
-export function toPlainText(root: HTMLElement): string {
+export function toPlainText(root: HTMLElement, options: PlainTextOptions = {}): string {
   const parts: string[] = [];
   const walk = (node: Node) => {
     if (node.nodeType === 3) {
@@ -19,12 +83,21 @@ export function toPlainText(root: HTMLElement): string {
     }
     if (node.nodeType !== 1) return;
     const el = node as HTMLElement;
-    const tag = el.rawTagName?.toLowerCase() ?? "";
+    const tag = tagOf(el);
     if (SKIP.has(tag)) return;
+    if (tag === "table") {
+      const table = tableToLines(el, options);
+      if (table !== null) {
+        parts.push("\n", table, "\n");
+        return;
+      }
+    }
     const block = BLOCK.has(tag);
     if (block) parts.push("\n");
     if (tag === "td" || tag === "th") parts.push(" ");
     for (const child of el.childNodes) walk(child);
+    const external = tag === "a" && options.baseUrl ? externalHref(el, options.baseUrl) : null;
+    if (external && el.text.trim()) parts.push(` ${external} `);
     if (block) parts.push("\n");
   };
   walk(root);

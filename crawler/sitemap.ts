@@ -17,6 +17,7 @@ export function isSitemapIndex(xml: string): boolean {
  * URL を正規化する。台帳の baseUrl と同じホストでなければ null。
  * - http → https（県のサイトマップは http で書かれている）
  * - フラグメントを除く
+ * - 「?」付きは対象外（検索条件や印刷用など、同じ内容の別 URL が際限なく増えるため）
  */
 export function normalizeUrl(raw: string, source: Pick<Source, "baseUrl">): string | null {
   let u: URL;
@@ -28,6 +29,7 @@ export function normalizeUrl(raw: string, source: Pick<Source, "baseUrl">): stri
   const base = new URL(source.baseUrl);
   if (u.hostname.toLowerCase() !== base.hostname.toLowerCase()) return null;
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  if (u.search) return null;
   u.protocol = "https:";
   u.hash = "";
   return u.href;

@@ -5,6 +5,8 @@ export const USER_AGENT = "hyogo-bot-crawler/0.1 (+https://github.com/bright-bro
 export type FetchResult =
   | { status: "ok"; html: string; etag: string | null; lastModified: string | null }
   | { status: "not-modified" }
+  /** 別の URL に転送された。転送先の内容を元の URL のものとして扱わない */
+  | { status: "moved"; url: string }
   | { status: "skipped"; reason: string }
   | { status: "error"; reason: string };
 
@@ -19,6 +21,12 @@ export type FetcherOptions = {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 };
+
+/** http と https の違いだけなら同じページとみなす */
+function sameUrl(a: string, b: string): boolean {
+  const key = (u: string) => u.replace(/^https?:/i, "").replace(/#.*$/, "");
+  return key(a) === key(b);
+}
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -45,6 +53,10 @@ export function createFetcher(opts: FetcherOptions) {
     if (res.status === 304) return { status: "not-modified" };
     if (res.status === 404 || res.status === 410) return { status: "skipped", reason: `HTTP ${res.status}` };
     if (!res.ok) return { status: "error", reason: `HTTP ${res.status}` };
+    if (res.redirected && res.url && !sameUrl(res.url, url)) {
+      await res.body?.cancel();
+      return { status: "moved", url: res.url };
+    }
     const type = res.headers.get("content-type") ?? "";
     if (!/html/i.test(type)) return { status: "skipped", reason: `content-type ${type || "なし"}` };
     return {

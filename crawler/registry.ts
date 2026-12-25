@@ -46,6 +46,7 @@ export function parseRegistry(json: unknown): Source[] {
       exclude: s.exclude ?? [],
       extractor: s.extractor,
       intervalMs: Math.max(500, Number(s.intervalMs ?? 1000)),
+      semantic: s.semantic === true,
       enabled: s.enabled !== false,
     };
   });
