@@ -16,7 +16,7 @@ export default defineConfig({
     d1_databases: [{ binding: "DB", database_name: "hyogo-bot", database_id: "b7b34400-5032-4c3c-a80d-6abf28a80b06" }],
     // 意味検索のインデックス（1024 次元・cosine）。scripts/ensure-vectorize.mjs がビルド時に作成済み
     vectorize: [{ binding: "VECTORIZE", index_name: "hyogo-bot-pages" }],
-    // 独自ドメイン hyogo-bot.brightbroom.dpdns.org はダッシュボードで設定済み（ここに routes を書くと、
+    // 独自ドメイン hyogo-bot.bright-broom.com はダッシュボードで設定済み（ここに routes を書くと、
     // Workers Builds のビルドトークンにゾーンの権限が必要になるため書かない）
   },
   // セキュリティヘッダーは config/_headers に書き、ビルド後に dist/client へコピーする
