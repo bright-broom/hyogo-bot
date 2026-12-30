@@ -15,7 +15,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const { values } = parseArgs({
   options: {
     source: { type: "string", default: "hyogo-pref" },
-    endpoint: { type: "string", default: "https://hyogo-bot.brightbroom.dpdns.org/api/admin/ingest" },
+    endpoint: { type: "string", default: "https://hyogo-bot.bright-broom.com/api/admin/ingest" },
     "max-rows": { type: "string", default: "80000" },
     vectors: { type: "string", default: "4500" },
     batch: { type: "string", default: "4" },

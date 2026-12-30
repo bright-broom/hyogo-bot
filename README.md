@@ -2,7 +2,7 @@
 
 兵庫県の公式情報をもとに、行政手続きや公的制度を案内するチャットボットです。BrightBroom が個人で運営しており、**兵庫県の公式サービスではありません**。
 
-**公開中: https://hyogo-bot.brightbroom.dpdns.org**
+**公開中: https://hyogo-bot.bright-broom.com**
 
 全国向けの [BrightBroom Bot（bright-broom/chat-bot）](https://github.com/bright-broom/chat-bot) を履歴ごと引き継いで作った兵庫県版です。元をたどると [チームみらい](https://github.com/team-mirai) の [mirai-gbot](https://github.com/team-mirai/mirai-gbot) をフォークして改変したもので、ライセンスは同じ AGPL-3.0-or-later です。
 
@@ -102,7 +102,7 @@ GitHub Actions の実行枠を使わずに、Cloudflare 側でビルド・デプ
    - Deploy command: `npx wrangler deploy --config dist/ssr/wrangler.json`
    - Non-production branch deploy command: `npx wrangler versions upload --config dist/ssr/wrangler.json`
 3. 任意の設定値があれば、Worker の **Settings → Variables and Secrets** に追加（Workers AI を使うだけなら不要）
-4. 独自ドメインは Worker の **Settings → Domains & Routes → Add → Custom domain** で `hyogo-bot.brightbroom.dpdns.org` を追加する（1 階層のサブドメインなので、無料の Universal SSL の対象になる）
+4. 独自ドメインは Worker の **Settings → Domains & Routes → Add → Custom domain** で `hyogo-bot.bright-broom.com` を追加する（1 階層のサブドメインなので、無料の Universal SSL の対象になる）
 
 以降は `main` への push で本番が自動デプロイされます。
 
@@ -276,7 +276,7 @@ flowchart LR
   build --> check{"npm run check<br/>型チェック + テスト"}
   check -- "失敗" --> stopx["ビルド中止<br/>本番は前の版のまま"]
   check -- "成功" --> next["vite build（Void）"]
-  next --> deploy["本番にデプロイ<br/>hyogo-bot.brightbroom.dpdns.org"]
+  next --> deploy["本番にデプロイ<br/>hyogo-bot.bright-broom.com"]
 ```
 
 `npm run build` の前に `npm run check` が自動で走るため、型エラーやテストの失敗があると Cloudflare のビルド（Workers Builds）も止まり、本番には出ません。GitHub Actions は使っていません。
