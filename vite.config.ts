@@ -9,5 +9,7 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./", import.meta.url)) },
   },
+  // 小さいフォントを data: で埋め込むと CSP（font-src 'self'）で止まるため、必ずファイルに分ける
+  build: { assetsInlineLimit: 0 },
   plugins: [voidPlugin(), voidReact()],
 });

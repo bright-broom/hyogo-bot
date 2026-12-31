@@ -9,6 +9,8 @@ export type PromptContext = {
   allowedDomains: readonly string[];
   /** 「今日」の表記（日本時間）。例: 2026年11月28日(土) */
   today: string;
+  /** 利用者が画面で選んだお住まいの市町（例: 姫路市） */
+  place?: string;
   /**
    * 兵庫県の公式サイトから検索した資料（lib/rag/search.ts の formatSources）。
    * undefined = 検索インデックスなし / null = 検索したが見つからなかった
@@ -79,6 +81,13 @@ function ragRules({ sources }: PromptContext): string[] {
   ];
 }
 
+function placeRules({ place }: PromptContext): string[] {
+  if (!place) return [];
+  return [
+    `【お住まい】相談者は兵庫県${place}に住んでいる。市町が担当する手続きは「${place}の窓口」と具体的に案内し、県の窓口が複数あれば${place}を担当する所を先に示す。どこが担当か資料で分からなければ、推測せず確認を勧める。質問に別の地名があれば、そちらを優先する。お住まいは聞き直さない。`,
+  ];
+}
+
 function chatPrompt(ctx: PromptContext) {
   return [
     "あなたは日本の行政相談チャットボット。ユーザーと同じ言語で、親切に短く答える。",
@@ -87,6 +96,7 @@ function chatPrompt(ctx: PromptContext) {
     `今日は ${ctx.today}（日本時間）。`,
     "【書き方】1回の返答は基本 2〜4 文（200 字程度）、まず結論。見出し・表・太字の多用はせず、箇条書きは 3 項目まで。詳しい説明や手順を求められたときだけ長くしてよい。続きが必要そうなら「〇〇についても詳しく話しましょうか？」と聞く。",
     ...sourceRules(ctx, false),
+    ...placeRules(ctx),
     ...ragRules(ctx),
   ];
 }
@@ -103,6 +113,7 @@ function supportPrompt(ctx: PromptContext) {
     "【案内の書き方】長めでよい。「給付・手当」「減免・猶予」「貸付」「相談窓口」などの ### 見出しで分け、各制度に 制度名 / 対象になりそうな理由 / 金額や内容の目安 / 申請先 / 期限 を書く。国の制度に加え自治体独自の制度も挙げる。期限切れの制度は載せず、期限が不明なら「期限は申請先にご確認ください」。所得制限がありうるものは断定しない。最後に可否は申請先が判断することと、次の一歩を一言。",
     "【候補の例（要件・金額・期限は必ず確認してから案内）】ひとり親: 児童扶養手当、児童手当、ひとり親家庭等医療費助成、就学援助、母子父子寡婦福祉資金貸付金、高等職業訓練促進給付金、国保・国民年金の減免/免除、養育費相談。失業・収入減: 雇用保険の基本手当、求職者支援制度、住居確保給付金、生活福祉資金貸付、国民年金の失業特例免除、国保の非自発的失業者軽減、住民税の減免・猶予、自立相談支援機関、生活保護。親の介護: 地域包括支援センター、要介護認定と介護保険サービス、高額介護サービス費、介護休業給付金・介護休暇、自治体の家族介護支援、障害者控除対象者認定。",
     ...sourceRules(ctx, true),
+    ...placeRules(ctx),
     ...ragRules(ctx),
   ];
 }
@@ -123,4 +134,4 @@ export function systemPrompt(mode: Mode, easyJapanese: boolean, ctx: PromptConte
 }
 
 /** プロンプトの版。内容を変えたら上げる（回答キャッシュのキーに含め、古い回答を使わないようにする） */
-export const PROMPT_VERSION = "2026-12-26.1";
+export const PROMPT_VERSION = "2027-01-01.1";

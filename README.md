@@ -117,14 +117,17 @@ npm run deploy
 
 ## 構成
 
-- `src/App.tsx` — チャット画面。回答の途中で止める「停止」、回答の「コピー」、エラー時の「もう一度送る」、支援制度モードの「この内容で制度を案内して」、過去の回答を読んでいるときの「最新の回答へ」があります。入力欄は複数行で、パソコンでは Enter で送信・Shift+Enter で改行（日本語入力の確定では送信しない）。画面上部で文字サイズ（標準・大・特大）と「やさしい日本語」モードを切り替えられます（設定はブラウザに保存）。切り替えのスイッチとボタンは React Aria の `Switch` / `ToggleButtonGroup`
+- `src/App.tsx` — 画面全体の状態と送信。トップは `src/Landing.tsx`、会話は `src/chat/ChatView.tsx`。回答の途中で止める「停止」、回答の「コピー」、エラー時の「もう一度送る」、支援制度モードの「この内容で制度を案内して」、長い回答の続きへ進む「続きを見る」があります。入力欄は複数行で、パソコンでは Enter で送信・Shift+Enter で改行（日本語入力の確定では送信しない）。「文字・ふりがな」で文字サイズ（標準・大・特大）・ふりがな・「やさしい日本語」モードを切り替えられます（設定はブラウザに保存）。切り替えのスイッチとボタンは React Aria の `Switch` / `ToggleButtonGroup`
+- お住まいの市町: 地図（`src/map/HyogoMap.tsx`）か一覧（`src/map/TownPicker.tsx`）で選ぶと、`/api/chat` に `place` として送ります。プロンプトに「相談者は兵庫県◯◯市に住んでいる」と入れ、場所を聞く質問で地名がないときだけ検索にも足します（`lib/rag/places.ts` の `withPlace`）。選んだ市町はブラウザにだけ保存します
+- 地図のデータ: `src/map/hyogo-map.ts` は `node scripts/build-map.mjs` で作ります。元は「国土数値情報（行政区域データ）」（国土交通省）をスマートニュース メディア研究所が加工したものです
+- 出典と電話番号: 回答の末尾の「出典:」は本文から分けて一覧で見せ（`lib/client/answer.ts`）、電話番号は押すとかけられるリンクにします
 - `src/useSpeechRecognition.ts` — ブラウザの Web Speech API による日本語の音声入力。対応ブラウザ（Chrome・Edge・Safari など）でのみ入力欄にマイクボタンが表示されます
 - `routes/api/chat.ts` — チャット API の入口（Void のサーバールート）。Cloudflare のバインディングを `lib/chat/handler.ts` に渡すだけです。`handler.ts` は検証 → レート制限 → プロンプト組み立て → LLM 呼び出し → ストリーミング返却の流れだけを書き、処理の中身は `lib/chat/` に分けています（下の「コードの構成」参照）
 - LLM: 既定は Cloudflare Workers AI の `@cf/google/gemma-4-26b-a4b-it`（`void.config.ts` の `ai` バインディング）。環境変数 `WORKERS_AI_MODEL` で別のモデル（例: `@cf/zai-org/glm-4.7-flash`）に変えられます
   - 費用: Workers AI は 1 日 10,000 Neurons まで無料（毎日 0 時 UTC にリセット）。1 往復あたり数十 Neurons 程度なので、1 日数百回の会話までは無料枠に収まる見込みです。**Workers の無料プランなら、無料枠を超えた分はエラーになるだけで課金されません**（有料プランでは超過分が $0.011 / 1,000 Neurons で課金）
   - Workers AI では Web 検索をせず、検索インデックスで見つけた公式ページを根拠にして出典を付けます
   - `OPENROUTER_API_KEY` を設定すると OpenRouter に切り替わり、政府・自治体サイトに限定した Web 検索と出典表示が使えます（モデルは `OPENROUTER_MODEL`、既定 `openai/gpt-6-luna`）
-- 振り仮名: 画面右上のスイッチで、漢字に振り仮名（HTML の `<ruby>` 要素）を付けて表示できます。読みは形態素解析ライブラリ [kuromoji](https://github.com/takuyaa/kuromoji.js) を使って**ブラウザ上で**求めます（`src/Furigana.tsx` / `lib/furigana-core.ts`、外部 API は使いません）。辞書（約 17MB）は Worker に同梱できないため、ビルド時に `public/kuromoji-dict/` へコピーして静的ファイルとして配り、振り仮名を初めてオンにしたときだけ読み込みます
+- 振り仮名: 「文字・ふりがな」のスイッチで、漢字に振り仮名（HTML の `<ruby>` 要素）を付けて表示できます。読みは形態素解析ライブラリ [kuromoji](https://github.com/takuyaa/kuromoji.js) を使って**ブラウザ上で**求めます（`src/Furigana.tsx` / `lib/furigana-core.ts`、外部 API は使いません）。辞書（約 17MB）は Worker に同梱できないため、ビルド時に `public/kuromoji-dict/` へコピーして静的ファイルとして配り、振り仮名を初めてオンにしたときだけ読み込みます
 - 支援制度を探す（AI インタビュー）: 最初の画面の「使える支援制度を探す」ボタンで開始。ボットが困りごと・世帯構成・市区町村・収入の目安などを一問ずつ聞き取り、利用できそうな給付・手当・減免・貸付・相談窓口を、申請先・期限・出典つきで一覧表示します。氏名や詳しい住所などの個人情報は聞きません。API には `mode: "support"` を付けて送り、専用のシステムプロンプトに切り替えます
 - 回答しない話題: `lib/chat/blocked.ts` に名前（表記ゆれは正規化して比較）を登録すると、その人物についての質問には LLM を呼ばずに定型の断り文を返します。間接的に指す質問用の指示文も `BLOCKED_TOPIC_RULE` に書けます。既定では何も登録していません
 - Web 検索（OpenRouter 利用時のみ）: OpenRouter の web プラグインで最新情報を検索した上で回答します。検索対象は政府・自治体の公式ドメイン（`go.jp` / `lg.jp` とそのサブドメイン）だけに限定しており、それ以外のサイトは検索・出典表示の対象になりません。対象ドメインは `SEARCH_ALLOWED_DOMAINS`（カンマ区切り）で変更できます。参照したページは回答末尾に出典として表示されます。`OPENROUTER_WEB_SEARCH=false` で無効化できます（検索 1 回あたり追加コストがかかります）
@@ -219,12 +222,17 @@ flowchart TD
 ```
 index.html               画面の入口（public/init.js で文字サイズを先に反映）
 src/
-  main.tsx               React の起動・フォント・デザイントークンの読み込み
-  App.tsx                チャット画面
+  main.tsx               React の起動・フォント（BIZ UDPゴシック）の読み込み
+  App.tsx                画面全体の状態と送信
+  Landing.tsx            トップ画面
+  DisplaySettings.tsx    文字の大きさ・ふりがな・やさしい日本語
+  Swallow.tsx            キャラクター「ブルーム」の絵
+  map/                   兵庫県の地図と、市町の一覧
   Furigana.tsx / Markdown.tsx / useSpeechRecognition.ts
   chat/
+    ChatView.tsx         会話の画面
     Composer.tsx         入力欄（複数行・Enter 送信・IME 対応・停止ボタン）
-    MessageActions.tsx   回答の操作（コピー・もう一度送る）と回答待ちの表示
+    MessageActions.tsx   回答の操作（コピー・もう一度送る）・出典の一覧・回答待ちの表示
 routes/
   api/chat.ts            POST /api/chat（Void のサーバールート。lib/chat/handler.ts を呼ぶだけ）
 lib/
@@ -246,6 +254,7 @@ lib/
       workers-ai.ts      Cloudflare Workers AI（既定）
       openrouter.ts      OpenRouter（OPENROUTER_API_KEY があるとき。Web 検索つき）
   client/chat-stream.ts  ブラウザ側のストリーミング受信（中断対応）
+  client/answer.ts       回答の本文と出典を分ける
   client/useStickToBottom.ts  チャットのスクロール制御
   furigana-core.ts       振り仮名の付与ロジック
   rag/

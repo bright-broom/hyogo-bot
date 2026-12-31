@@ -2,9 +2,9 @@ import { Fragment, ReactNode } from "react";
 import { FuriganaText } from "./Furigana";
 
 // チャット向けの軽量 Markdown レンダラー（外部依存なし・innerHTML 不使用）。
-// 対応: 段落 / 改行, 見出し(太字の行として表示), 箇条書き・番号付きリスト,
+// 対応: 段落 / 改行, 見出し, 箇条書き・番号付きリスト,
 // 引用, 水平線, コードブロック, インラインの **太字** *斜体* `code`,
-// [テキスト](URL) と裸の URL のリンク化。
+// [テキスト](URL) と裸の URL のリンク化、電話番号のリンク化（スマホではそのまま電話をかけられる）。
 
 const SAFE_URL = /^(https?:\/\/|mailto:)/i;
 
@@ -32,7 +32,7 @@ function splitTrailing(url: string): [string, string] {
 }
 
 const INLINE =
-  /(`[^`\n]+`)|\[([^\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|(https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%()\[\]]+)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])/g;
+  /(`[^`\n]+`)|\[([^\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|(https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%()\[\]]+)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])|(?<![\d-])(0\d{1,4}-\d{1,4}-\d{3,4})(?![\d-])/g;
 
 function renderInline(text: string, keyPrefix = ""): ReactNode[] {
   const out: ReactNode[] = [];
@@ -62,6 +62,12 @@ function renderInline(text: string, keyPrefix = ""): ReactNode[] {
       out.push(<strong key={key}>{renderInline(m[5], `${key}-`)}</strong>);
     } else if (m[6]) {
       out.push(<em key={key}>{renderInline(m[6], `${key}-`)}</em>);
+    } else if (m[7]) {
+      out.push(
+        <a key={key} className="tel" href={`tel:${m[7].replaceAll("-", "")}`}>
+          {m[7]}
+        </a>,
+      );
     }
     last = start + m[0].length;
   }
@@ -180,9 +186,7 @@ export function Markdown({ text }: { text: string }) {
             return <p key={i}>{withBreaks(b.lines, k)}</p>;
           case "h":
             return (
-              <p key={i}>
-                <strong>{renderInline(b.text, k)}</strong>
-              </p>
+              <h2 key={i}>{renderInline(b.text, k)}</h2>
             );
           case "ul":
             return (

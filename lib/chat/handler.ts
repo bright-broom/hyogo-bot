@@ -19,6 +19,7 @@ import { chain } from "@/lib/chat/transform";
 import type { ChatMessage, Mode, ModelMessage } from "@/lib/chat/types";
 import { type Source, formatSources, searchSources } from "@/lib/rag/search";
 import { type D1Like, type EmbedderLike, type VectorizeLike, requestRecheck } from "@/lib/rag/store";
+import { type Municipality, municipalityLabel, withPlace } from "@/lib/rag/places";
 import { searchQuestion } from "@/lib/rag/text";
 
 /** 入口から渡す Cloudflare 側の情報 */
@@ -74,11 +75,11 @@ async function readJson(req: Request, maxBytes: number): Promise<{ ok: true; val
 }
 
 /** 兵庫県の公式サイトから関係する資料を探す。失敗しても回答は続ける（資料なしの扱い） */
-async function findSources(deps: ChatDeps, db: D1Like, messages: readonly ChatMessage[], mode: Mode): Promise<Source[]> {
+async function findSources(deps: ChatDeps, db: D1Like, messages: readonly ChatMessage[], mode: Mode, place?: Municipality): Promise<Source[]> {
   const asked = messages.filter((m) => m.role === "user").map((m) => m.content);
   try {
     // 支援制度モードは一問一答で 1 回の返事が短いので、多めにさかのぼる
-    const question = searchQuestion(asked, mode === "support" ? 4 : 2);
+    const question = withPlace(searchQuestion(asked, mode === "support" ? 4 : 2), place);
     const found = await searchSources({ db, vectorize: deps.vectorize, ai: deps.ai as EmbedderLike | undefined }, question, {
       today: dayJst(),
       onVectorError: (err) => log.warn("chat.vector_error", { error: errorSummary(err) }),
@@ -109,7 +110,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
 
   const parsed = parseChatRequest(body.value, config.limits);
   if (!parsed.ok) return plain(parsed.error, 400);
-  const { messages, mode, easyJapanese } = parsed.value;
+  const { messages, mode, easyJapanese, place } = parsed.value;
 
   // 回答しない話題（blocked.ts）に触れる質問には、LLM を呼ばずに定型文だけを返す
   if (mentionsBlockedTopic(messages[messages.length - 1].content)) {
@@ -123,7 +124,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
   }
 
   // 検索できない環境（D1 なし）では undefined、見つからなければ空の配列
-  const found = deps.db ? await findSources(deps, deps.db, messages, mode) : undefined;
+  const found = deps.db ? await findSources(deps, deps.db, messages, mode, place) : undefined;
   const sources = found && (found.length ? formatSources(found) : null);
 
   // 1 問目の短い質問は、同じ日・同じ設定・同じ資料の回答をエッジキャッシュから返す（LLM を呼ばない）
@@ -134,6 +135,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         model: provider.model,
         mode,
         easyJapanese,
+        place,
         day: dayJst(),
         sources: sources ?? "",
         question: messages[0].content,
@@ -154,6 +156,7 @@ export async function handleChat(req: Request, deps: ChatDeps): Promise<Response
         webSearch: provider.webSearch,
         allowedDomains: config.allowedDomains,
         today: todayJst(),
+        place: place && municipalityLabel(place),
         sources,
       }),
     },
