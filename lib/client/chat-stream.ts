@@ -1,7 +1,8 @@
 // ブラウザから /api/chat を呼び、ストリーミングで届く回答を受け取る
 import type { ChatMessage, Mode } from "../chat/types";
+import type { Municipality } from "../rag/places";
 
-export type ChatPayload = { messages: ChatMessage[]; mode: Mode; easyJapanese: boolean };
+export type ChatPayload = { messages: ChatMessage[]; mode: Mode; easyJapanese: boolean; place?: Municipality };
 
 /** サーバーが返したエラー（本文は利用者にそのまま見せてよい日本語の文言） */
 export class ChatRequestError extends Error {

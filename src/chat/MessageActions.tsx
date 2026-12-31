@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { AnswerSource } from "@/lib/client/answer";
+import { FuriganaText } from "../Furigana";
 
 /** 回答の下に出す操作（コピー・もう一度送る） */
 export function MessageActions({ text, onRetry }: { text?: string; onRetry?: () => void }) {
@@ -47,16 +49,39 @@ export function MessageActions({ text, onRetry }: { text?: string; onRetry?: () 
   );
 }
 
-/** 回答を待っているあいだの表示（ブルームが考えている様子） */
+/** 回答を待っているあいだの表示 */
 export function TypingIndicator() {
   return (
-    <span className="typing" role="status">
+    <p className="typing" role="status">
+      ブルームが公式ページを調べています
       <span className="typing-dots" aria-hidden="true">
         <span />
         <span />
         <span />
       </span>
-      <span className="typing-label">ブルームが調べています</span>
-    </span>
+    </p>
+  );
+}
+
+/** 回答の根拠にした公式ページ */
+export function SourceList({ sources }: { sources: readonly AnswerSource[] }) {
+  return (
+    <section className="sources" aria-label="出典">
+      <h2>
+        <FuriganaText text="確かめた公式ページ" />
+      </h2>
+      <ul>
+        {sources.map((s) => (
+          <li key={s.url}>
+            <a href={s.url} target="_blank" rel="noopener noreferrer">
+              <span className="source-title">
+                <FuriganaText text={s.title} />
+              </span>
+              <span className="source-host">{s.host}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

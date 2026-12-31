@@ -2,7 +2,7 @@
 //
 // トップの「よくある質問」ボタンや「使える支援制度を探す」の 1 問目は、多くの人が同じ文面で送る。
 // 会話の 1 問目（履歴なし）に限って回答をキャッシュし、同じ質問には LLM を呼ばずに返す。
-// - キーは「プロンプトの版・モデル・モード・やさしい日本語・日付・資料・質問文」のハッシュ。
+// - キーは「プロンプトの版・モデル・モード・やさしい日本語・お住まいの市町・日付・資料・質問文」のハッシュ。
 //   日付を含めるので、回答は最長でも当日中しか使われない（期限などの案内が古くならない）
 // - 個人の事情が入りやすい長い文面はキャッシュしない
 // - 失敗した回答・空の回答はキャッシュしない
@@ -23,6 +23,8 @@ export type CacheKeyInput = {
   model: string;
   mode: Mode;
   easyJapanese: boolean;
+  /** 画面で選んだお住まいの市町 */
+  place?: string;
   /** 日本時間の日付（例: 2026-11-28） */
   day: string;
   /** 根拠にする資料。内容が更新されたら、前の資料で作った回答を使わないようにする */
@@ -55,6 +57,7 @@ export async function cacheKey(input: CacheKeyInput): Promise<string> {
     input.model,
     input.mode,
     input.easyJapanese ? "easy" : "std",
+    input.place ?? "",
     input.day,
     input.sources,
     normalizeQuestion(input.question),
